@@ -26,10 +26,15 @@ for entry in "${REPOS[@]}"; do
   dest="$SRC_DIR/$name"
   pin=
   case "$name" in
-    flexiRouterVPP) pin=4c3b404f58f8c95d0617233472079a3e5f4ce782 ;;
-    flexiRouterSB) pin=6beeae659fc50cfb1a8ba7c5c2413d59d8b6e073 ;;
+    flexiagent) pin=0f20bbef29c7ff285b1e787ad605fc2926c6cefc ;;
+    flexiRouterVPP) pin=4b0a9eba63cdf3216c2721d3bfbdb69ec292acf1 ;;
+    flexiRouterSB) pin=a2104f327ad78af3fc40aee1388cf259d94b8677 ;;
   esac
   if [[ -n "$pin" ]]; then
+    if [[ -d "$dest/.git" && -n "$(git -C "$dest" status --porcelain)" ]]; then
+      echo "[01-fetch] Refusing to replace local changes in $name" >&2
+      exit 1
+    fi
     if [[ ! -d "$dest/.git" ]]; then git init "$dest"; fi
     if ! git -C "$dest" cat-file -e "$pin^{commit}" 2>/dev/null; then
       git -C "$dest" fetch --depth 1 "$url" "$pin"
@@ -55,6 +60,11 @@ for entry in "${REPOS[@]}"; do
   else
     echo "{\"name\":\"$name\",\"remote\":\"$url\",\"commit\":\"unavailable\"}" >>"$TMP_ENTRIES"
   fi
+done
+
+# Apply the pinned Debian 13 compatibility changes before recording revisions.
+for component in flexiagent flexiRouterSB flexiRouterVPP; do
+  "$ROOT_DIR/scripts/apply-component-patch.sh" "$component"
 done
 
 # flexiagent is strictly required

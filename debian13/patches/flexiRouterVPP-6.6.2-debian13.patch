@@ -1,0 +1,69 @@
+diff --git a/src/cmake/plugin.cmake b/src/cmake/plugin.cmake
+index f971e5f..fd23a44 100644
+--- a/src/cmake/plugin.cmake
++++ b/src/cmake/plugin.cmake
+@@ -51,7 +51,8 @@ macro(add_vpp_plugin name)
+   add_library(${plugin_name} SHARED ${api_includes} ${PLUGIN_SOURCES})
+   target_compile_options(${plugin_name} PUBLIC ${VPP_DEFAULT_MARCH_FLAGS})
+   set_target_properties(${plugin_name} PROPERTIES NO_SONAME 1)
+-  target_compile_options(${plugin_name} PRIVATE "-fvisibility=hidden")
++  # removed: flexiWAN router plugin must export tap_inject nodes
++  # target_compile_options(${plugin_name} PRIVATE "-fvisibility=hidden")
+   target_compile_options (${plugin_name} PRIVATE "-ffunction-sections")
+   target_compile_options (${plugin_name} PRIVATE "-fdata-sections")
+   target_link_libraries (${plugin_name} "-Wl,--gc-sections")
+diff --git a/src/vnet/devices/tap/tap.c b/src/vnet/devices/tap/tap.c
+index 38ece0a..9637af4 100644
+--- a/src/vnet/devices/tap/tap.c
++++ b/src/vnet/devices/tap/tap.c
+@@ -58,7 +58,7 @@ tap_main_t tap_main;
+       goto error; \
+     }
+ 
+-VNET_HW_INTERFACE_CLASS (tun_device_hw_interface_class, static) = {
++VNET_HW_INTERFACE_CLASS (tun_device_hw_interface_class) = {
+   .name = "tun-device",
+   .flags = VNET_HW_INTERFACE_CLASS_FLAG_P2P,
+   .tx_hash_fn_type = VNET_HASH_FN_TYPE_IP,
+diff --git a/src/vnet/interface.api b/src/vnet/interface.api
+index eea86aa..db926b5 100644
+--- a/src/vnet/interface.api
++++ b/src/vnet/interface.api
+@@ -16,6 +16,8 @@
+ 
+ option version = "3.2.3";
+ 
++typedef u32 if_flexiwan_flags;
++
+ import "vnet/interface_types.api";
+ import "vnet/ethernet/ethernet_types.api";
+ import "vnet/ip/ip_types.api";
+@@ -664,6 +666,7 @@ define create_loopback
+   u32 client_index;
+   u32 context;
+   vl_api_mac_address_t mac_address;
++  vl_api_if_flexiwan_flags_t flexiwan_flags;
+ };
+ 
+ /** \brief Create loopback interface response
+@@ -692,6 +695,7 @@ define create_loopback_instance
+   vl_api_mac_address_t mac_address;
+   bool is_specified;
+   u32 user_instance;
++  vl_api_if_flexiwan_flags_t flexiwan_flags;
+ };
+ 
+ /** \brief Create loopback interface instance response
+diff --git a/src/vppinfra/CMakeLists.txt b/src/vppinfra/CMakeLists.txt
+index 131f5a5..63e3174 100644
+--- a/src/vppinfra/CMakeLists.txt
++++ b/src/vppinfra/CMakeLists.txt
+@@ -56,7 +56,7 @@ install(
+   COMPONENT vpp-dev
+ )
+ 
+-add_definitions(-fvisibility=hidden)
++# add_definitions(-fvisibility=hidden)  # removed: flexiWAN sideband needs exported nodes
+ 
+ # Ensure symbols from cJSON are exported
+ set_source_files_properties( cJSON.c jsonformat.c PROPERTIES

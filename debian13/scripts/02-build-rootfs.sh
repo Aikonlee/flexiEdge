@@ -58,16 +58,20 @@ for fs in dev dev/pts proc sys run; do
   mount --bind "/$fs" "$ROOTFS/$fs"
 done
 
+# Restore .debs downloaded by an earlier interrupted attempt to avoid slow re-downloads.
+if compgen -G "$WORK_DIR/apt-cache-save-662/*.deb" >/dev/null; then
+  cp "$WORK_DIR"/apt-cache-save-662/*.deb "$ROOTFS/var/cache/apt/archives/"
+fi
+
 PACKAGES=$(grep -vE '^\s*(#|$)' "$ROOT_DIR/config/target-packages.list" | tr '\n' ' ')
 
-if [[ -n ${EDGEUI_SOURCE:-} ]]; then
-  [[ -f "$EDGEUI_SOURCE/backend/web_service.py" && -f "$EDGEUI_SOURCE/client/index.html" ]] || { echo 'Invalid EDGEUI_SOURCE' >&2; exit 1; }
-  PACKAGES+=' python3-cherrypy3 python3-pam systemd-resolved'
-fi
+[[ -n ${EDGEUI_SOURCE:-} ]] || { echo 'EDGEUI_SOURCE is required for a full installation ISO' >&2; exit 1; }
+[[ -f "$EDGEUI_SOURCE/backend/web_service.py" && -f "$EDGEUI_SOURCE/client/index.html" ]] || { echo 'Invalid EDGEUI_SOURCE' >&2; exit 1; }
+PACKAGES+=' python3-cherrypy3 python3-pam systemd-resolved'
 
 PACKAGES="$PACKAGES" chroot "$ROOTFS" /bin/bash -euo pipefail <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
+apt-get -o Acquire::Languages=none update
 # shellcheck disable=SC2086
 apt-get install -y --no-install-recommends $PACKAGES
 
@@ -150,6 +154,7 @@ GRUBEOF
 CHROOT_EOF
 
 # Stage flexiWAN components into /opt/flexiwan/src
+"$ROOT_DIR/scripts/apply-component-patch.sh" flexiagent
 echo "[02-build-rootfs] Staging flexiWAN components into target rootfs..."
 mkdir -p "$ROOTFS/opt/flexiwan/src" "$ROOTFS/opt/flexiwan/bin" "$ROOTFS/etc/flexiwan/agent" "$ROOTFS/var/log/flexiwan" "$ROOTFS/var/crash"
 for repo in flexiEdge flexiagent flexiRouter flexiRouterVPP flexiRouterSB flexiWANCharts; do
@@ -190,6 +195,14 @@ OriginalName=vpp[0-9]*
 
 [Link]
 MACAddressPolicy=none
+EOF
+
+# Some DHCP servers unicast offers to an address Linux has not configured yet.
+# The VPP WAN punt path needs broadcast offers until the tap obtains its lease.
+install -d "$ROOTFS/etc/systemd/network/10-netplan-vpp1.network.d"
+cat > "$ROOTFS/etc/systemd/network/10-netplan-vpp1.network.d/50-dhcp-broadcast.conf" <<'EOF'
+[DHCPv4]
+RequestBroadcast=yes
 EOF
 
 # Stage VPP default startup.conf and backups if present
@@ -327,7 +340,7 @@ components:
   agent:
     version: ${VERSION}
   vpp:
-    version: 23.02
+    version: 26.02-rc0
   frr:
     version: 10.3
 EOF

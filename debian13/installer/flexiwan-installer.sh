@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Official installer ignores Ctrl-C / Ctrl-Z so a serial key does not abort mid-wipe.
+trap '' INT TSTP
 
 TITLE="flexiWAN Setup"
 MEDIA_ROOT="/run/live/medium"
@@ -24,8 +26,22 @@ dmesg -n 1 2>/dev/null || true
 printf '\033[2J\033[H' >/dev/tty 2>/dev/null || true
 
 log() {
-  # File only. tee to the console paints a status line under the whiptail screen.
-  echo "[$(date -u +%H:%M:%S)] $*" >>"$LOG_FILE"
+  # File, and tty2 if present. Official 6.4.32 sends command output to /dev/tty2
+  # so the install screen itself stays empty. Never tee to the dialog tty.
+  local line="[$(date -u +%H:%M:%S)] $*"
+  echo "$line" >>"$LOG_FILE"
+  if [[ -c /dev/tty2 ]]; then
+    echo "$line" >/dev/tty2 2>/dev/null || true
+  fi
+}
+
+prerequisite_fail() {
+  log "PREREQ: $*"
+  if [[ $UNATTENDED -eq 0 ]]; then
+    whiptail --title "flexiWAN Prerequisite" --ok-button "REBOOT" --msgbox "\n\n$*" 12 74 || true
+    reboot -f
+  fi
+  die "$*"
 }
 
 die() {
@@ -49,6 +65,11 @@ detect_disks() {
     if [[ -z "$live_skip" ]]; then
       live_skip=$(lsblk -no NAME "$live_src" 2>/dev/null | head -n1 || true)
     fi
+  fi
+  # A USB install must not offer the stick. Recovery boot sets flexi_same_disk=1
+  # so the internal disk that holds the live partition can still be selected.
+  if grep -q 'flexi_same_disk=1' /proc/cmdline 2>/dev/null; then
+    live_skip=""
   fi
 
   local line NAME SIZE MODEL TYPE
@@ -102,6 +123,10 @@ part_path() {
 
 [[ -f "$TARGET_SQUASHFS" ]] || die "Target rootfs image not found at $TARGET_SQUASHFS"
 
+# toram already copied the live medium, including this file, into RAM and
+# moved that copy onto the medium mount. Do not copy it again: /run is too
+# small once the 444MB image and the live system are both resident.
+
 # Step 1: Welcome (guide screenshot: title "flexiWAN Setup", <OK>)
 if [[ $UNATTENDED -eq 0 ]]; then
   whiptail --title "flexiWAN Setup" --msgbox \
@@ -119,6 +144,24 @@ if [[ $UNATTENDED -eq 0 ]]; then
     --yes-button "I Agree" --no-button "Cancel" \
     --yesno --scrolltext "$EULA_TEXT" 18 76 \
     || die "EULA was not accepted."
+fi
+
+# Official 6.4.32 checks these before the disk warning. Thresholds match that script.
+CPUS=$(nproc)
+MEM_KB=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
+ETH_COUNT=$(ls /sys/class/net | while read -r n; do
+  [[ "$n" == lo ]] && continue
+  [[ -d "/sys/class/net/$n/wireless" ]] && continue
+  [[ -e "/sys/class/net/$n/device" ]] && echo "$n"
+done | wc -l)
+if (( CPUS < 2 )); then
+  prerequisite_fail "The system requirements for installing flexiWAN router requires a minimum of 2 logical CPU cores."
+fi
+if (( MEM_KB < 3528664 )); then
+  prerequisite_fail "The system requirements for installing flexiWAN router requires a minimum of 4G of RAM."
+fi
+if (( ETH_COUNT < 2 )); then
+  prerequisite_fail "The system requirements for installing flexiWAN router requires a minimum of 2 network interfaces."
 fi
 
 # Step 3: Auto-detect disk
@@ -143,6 +186,12 @@ else
 fi
 
 log "Selected target disk: $TARGET_DISK"
+
+DISK_BYTES=$(blockdev --getsize64 "$TARGET_DISK")
+DISK_GB=$(( DISK_BYTES / 1024 / 1024 / 1024 ))
+if (( DISK_GB < 10 )); then
+  prerequisite_fail "The system requirements for installing flexiWAN router requires a minimum disk size of 10G. The selected device $TARGET_DISK is only ${DISK_GB}GB size."
+fi
 
 # Step 4: Partitioning (GPT: p1 EFI 512M, p2 Main Root, p3 Recovery 4G)
 log "Wiping and partitioning $TARGET_DISK..."
@@ -185,6 +234,58 @@ if [[ $UNATTENDED -eq 0 ]]; then
 else
   unsquashfs -f -d /mnt/target "$TARGET_SQUASHFS" >>"$LOG_FILE" 2>&1
 fi
+
+# Official ISO topology, using this kernel's interface names instead of eth0.
+# 3+ wired NICs: first 10.0.0.1/30, second DHCP WAN, third 192.168.1.1/24 LAN.
+# 2 wired NICs: first DHCP WAN, second 192.168.1.1/24 LAN.
+apply_official_netplan() {
+  local -a ifs=()
+  local line name
+  while IFS= read -r line; do
+    name="${line##* }"
+    ifs+=("$name")
+  done < <(for n in /sys/class/net/*; do
+    [[ -e "$n/device" ]] || continue
+    [[ -d "$n/wireless" ]] && continue
+    printf '%s %s\n' "$(readlink -f "$n/device")" "$(basename "$n")"
+  done | sort)
+  (( ${#ifs[@]} >= 2 )) || return 0
+  rm -f /mnt/target/etc/netplan/01-flexiedge-dhcp.yaml
+  if (( ${#ifs[@]} >= 3 )); then
+    cat >/mnt/target/etc/netplan/01-flexiedge.yaml <<EOF
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    ${ifs[0]}:
+      addresses: [10.0.0.1/30]
+    ${ifs[1]}:
+      dhcp4: true
+      optional: true
+    ${ifs[2]}:
+      addresses: [192.168.1.1/24]
+      nameservers:
+        addresses: [8.8.8.8, 1.1.1.1]
+EOF
+  else
+    cat >/mnt/target/etc/netplan/01-flexiedge.yaml <<EOF
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    ${ifs[0]}:
+      dhcp4: true
+      optional: true
+    ${ifs[1]}:
+      addresses: [192.168.1.1/24]
+      nameservers:
+        addresses: [8.8.8.8, 1.1.1.1]
+EOF
+  fi
+  chmod 0600 /mnt/target/etc/netplan/01-flexiedge.yaml
+  log "Wrote official NIC topology for: ${ifs[*]}"
+}
+apply_official_netplan
 
 log "Populating recovery partition ($P_REC)..."
 mkdir -p /mnt/recovery/flexi /mnt/recovery/live

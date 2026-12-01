@@ -1,0 +1,205 @@
+diff --git a/netlink/librtnl/rtnl.c b/netlink/librtnl/rtnl.c
+index 37083f2..9028b26 100644
+--- a/netlink/librtnl/rtnl.c
++++ b/netlink/librtnl/rtnl.c
+@@ -29,6 +29,7 @@
+ 
+ #include <vlib/vlib.h>
+ #include <vlib/unix/unix.h>
++#include <vlib/file.h>
+ #include <vppinfra/error.h>
+ 
+ #include <sys/socket.h>
+@@ -310,7 +311,7 @@ int rtnl_dump_request(rtnl_ns_t *ns, int type, void *req, size_t len)
+ 
+ static void rtnl_socket_close(rtnl_ns_t *ns)
+ {
+-  clib_file_del(&file_main, &file_main.file_pool[ns->unix_index]);
++  clib_file_del(&file_main, file_main.file_pool[ns->unix_index]);
+   close(ns->rtnl_socket);
+ }
+ 
+diff --git a/router/CMakeLists.txt b/router/CMakeLists.txt
+index 4df8f53..d3596df 100644
+--- a/router/CMakeLists.txt
++++ b/router/CMakeLists.txt
+@@ -11,9 +11,13 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ 
++# VPP infra sets -fvisibility=hidden globally; router plugin must export its nodes.
++add_definitions(-fvisibility=default)
++
+ include_directories (
+   ${CMAKE_CURRENT_SOURCE_DIR}
+   ${CMAKE_CURRENT_SOURCE_DIR}/../netlink
++  /usr/include/libnl3
+ )
+ 
+ add_vpp_plugin(router
+diff --git a/router/router/tap_inject.c b/router/router/tap_inject.c
+index d0727a8..687471b 100644
+--- a/router/router/tap_inject.c
++++ b/router/router/tap_inject.c
+@@ -46,8 +46,8 @@
+ #include <vnet/ip/ip.h>
+ #include <vnet/ip/lookup.h>
+ #include <vnet/fib/fib.h>
+-#include <vnet/osi/osi.h>
+-#include <vnet/gre/gre.h>
++#include <plugins/osi/osi.h>
++#include <plugins/gre/gre.h>
+ 
+ #ifdef FLEXIWAN_FIX
+ #include <vlib/log.h>
+@@ -341,17 +341,7 @@ tap_inject_enable (void)
+ 
+   tap_inject_enable_netlink ();
+ 
+-#ifdef FLEXIWAN_FIX
+-  {
+-    void (*func_vrrp_set_cb_vr_ip_add_del)(vrrp_add_del_vr_ip_ip4_cb, vrrp_add_del_vr_ip_ip6_cb);
+-    func_vrrp_set_cb_vr_ip_add_del = vlib_get_plugin_symbol ("vrrp_plugin.so", "vrrp_set_cb_vr_ip_add_del");
+-    if (!func_vrrp_set_cb_vr_ip_add_del)
+-    {
+-        return clib_error_return (0, "vlib_get_plugin_symbol(vrrp_plugin.so, vrrp_set_cb_vr_ip_add_del) failed");
+-    }
+-    func_vrrp_set_cb_vr_ip_add_del(vrrp_add_del_vr_ip_ip4, NULL);
+-  }
+-#endif /* FLEXIWAN_FIX */
++/* vrrp callback hook removed: VPP v26.02 has no vrrp_set_cb_vr_ip_add_del */
+ 
+   /* Only enable netlink? */
+   if (im->flags & TAP_INJECT_F_CONFIG_NETLINK)
+@@ -400,8 +390,9 @@ tap_inject_enable (void)
+ #else
+   ip6_register_protocol (IP_PROTOCOL_UDP, im->tx_node_index);
+ #endif /* FLEXIWAN_FIX */
+-  /* Registering ISIS to OSI node. */
+-  osi_register_input_protocol (OSI_PROTOCOL_isis, im->tx_node_index);
++  /* osi_register_input_protocol is provided by the dynamic osi plugin, which
++   * VPP loads with RTLD_LOCAL; router_plugin.so cannot resolve it at dlopen.
++   * IS-IS over tap-inject is therefore not registered. */
+ 
+   {
+     dpo_id_t dpo = DPO_INVALID;
+@@ -464,10 +455,16 @@ tap_inject_iface_isr (vlib_main_t * vm, vlib_node_runtime_t * node,
+           hw->hw_class_index == tun_device_hw_interface_class.index)
+         {
+ #ifdef FLEXIWAN_FIX
+-          if (hw->dev_class_index == gre_device_class.index)
+-            {
++          {
++            /* gre_device_class is registered inside gre_plugin.so and is not
++             * visible to sibling plugins. Resolve the device class index by
++             * its registered name instead of hardcoding an index or relying
++             * on the external symbol. */
++            uword *gre_dev_class =
++              hash_get_mem (vnet_main->interface_main.device_class_by_name, "GRE tunnel device");
++            if (gre_dev_class && hw->dev_class_index == gre_dev_class[0])
+               continue;
+-            }
++          }
+ #endif /* FLEXIWAN_FIX */
+ 
+           err = tap_inject_tap_connect (hw);
+@@ -517,17 +514,7 @@ tap_inject_interface_add_del (struct vnet_main_t * vnet_main, u32 sw_if_index,
+   vnet_feature_enable_disable ("arp", "tap-inject-neighbor", sw_if_index, add, 0, 0);
+ #endif /* FLEXIWAN_FIX */
+ 
+-#ifdef FLEXIWAN_FIX
+-  // As of Dec-2019 we use loop0-bridge-l2gre_ipsec_tunnel and loop1-bridge-vxlan_tunnel
+-  // in order to enable NAT 1:1. The loop1 interface should not be exposed to Linux/user,
+-  // as it is for internal use only, and no ping/netplan etc should be enabled.
+-  // Therefore we hide it from user by escaping it in this function.
+-  vnet_sw_interface_t * sw = vnet_get_sw_interface (vnet_main, sw_if_index);
+-  if (vnet_hw_interface_get_flexiwan_flag(vnet_main, sw->hw_if_index, VNET_INTERFACE_FLEXIWAN_FLAG_NO_VPPSB))
+-    {
+-      return 0;
+-    }
+-#endif /* FLEXIWAN_FIX */
++/* flexiWAN interface flag hook removed: VPP v26.02 has no VNET_INTERFACE_FLEXIWAN_FLAG_NO_VPPSB */
+ 
+   if (add)
+     vec_add1 (im->interfaces_to_enable, sw_if_index);
+diff --git a/router/router/tap_inject.h b/router/router/tap_inject.h
+index c260efc..7bca962 100644
+--- a/router/router/tap_inject.h
++++ b/router/router/tap_inject.h
+@@ -36,6 +36,17 @@
+ #ifndef _TAP_INJECT_H
+ #define _TAP_INJECT_H
+ 
++/* VPP v26.02 removed the flexiWAN-specific interface flag API. */
++#ifndef VNET_INTERFACE_FLEXIWAN_FLAG_VPPSB_TUN
++#define VNET_INTERFACE_FLEXIWAN_FLAG_VPPSB_TUN 0
++#endif
++#ifndef VNET_INTERFACE_FLEXIWAN_FLAG_NO_VPPSB
++#define VNET_INTERFACE_FLEXIWAN_FLAG_NO_VPPSB 0
++#endif
++#ifndef vnet_hw_interface_get_flexiwan_flag
++#define vnet_hw_interface_get_flexiwan_flag(...) 0
++#endif
++
+ #include <vppinfra/clib.h>    // Bring FLEXIWAN_FIX and FLEXIWAN_FEATURE definitions
+ #include <vnet/plugin/plugin.h>
+ #include <vnet/ip/ip.h>
+diff --git a/router/router/tap_inject_netlink.c b/router/router/tap_inject_netlink.c
+index af0612e..8c257db 100644
+--- a/router/router/tap_inject_netlink.c
++++ b/router/router/tap_inject_netlink.c
+@@ -218,10 +218,7 @@ add_del_neigh (ns_neigh_t * n, int is_del)
+     }
+   else if (n->nd.ndm_state & NUD_FAILED  ||  is_del==1)
+     {
+-      if (ip_neighbor_is_dynamic_external(&ip, sw_if_index))
+-      {
+-        ip_neighbor_del (&ip, sw_if_index);
+-      }
++      ip_neighbor_del (&ip, sw_if_index);
+     }
+ }
+ 
+diff --git a/router/router/tap_inject_node.c b/router/router/tap_inject_node.c
+index ccfd19b..62a5f28 100644
+--- a/router/router/tap_inject_node.c
++++ b/router/router/tap_inject_node.c
+@@ -615,7 +615,7 @@ tap_rx (vlib_main_t * vm, vlib_node_runtime_t * node, vlib_frame_t * f, int fd)
+             &im->rx_buffers[len], NUM_BUFFERS_TO_ALLOC,
+             vm->numa_node);
+ 
+-      _vec_len (im->rx_buffers) += len;
++      vec_set_len (im->rx_buffers, vec_len (im->rx_buffers) + len);
+ 
+       if (vec_len (im->rx_buffers) < MTU_BUFFERS)
+         {
+@@ -669,7 +669,7 @@ tap_rx (vlib_main_t * vm, vlib_node_runtime_t * node, vlib_frame_t * f, int fd)
+       b->current_length = n_bytes_left;
+     }
+ 
+-  _vec_len (im->rx_buffers) -= i;
++  vec_set_len (im->rx_buffers, vec_len (im->rx_buffers) - i);
+   b = vlib_get_buffer (vm, bi[0]);
+ 
+   // The Flexiwan peer feature pushes Linux packets into
+@@ -779,7 +779,7 @@ tap_rx (vlib_main_t * vm, vlib_node_runtime_t * node, vlib_frame_t * f, int fd)
+ 
+   if ((ip4_output_set) && (im->num_workers))
+     {
+-      vlib_buffer_enqueue_to_thread (vm, im->ip4_output_tap_queue_index, &bi[0],
++      vlib_buffer_enqueue_to_thread (vm, node, im->ip4_output_tap_queue_index, &bi[0],
+ 				     &ip4_output_tap_thread_index, 1, 1);
+     }
+   else
+diff --git a/router/router/tap_inject_tap.c b/router/router/tap_inject_tap.c
+index 681bacc..7f2a94b 100644
+--- a/router/router/tap_inject_tap.c
++++ b/router/router/tap_inject_tap.c
+@@ -32,6 +32,7 @@
+ #include <netinet/in.h>
+ #include <vnet/unix/tuntap.h>
+ #include <vlib/unix/unix.h>
++#include <vlib/file.h>
+ 
+ 
+ static clib_error_t *

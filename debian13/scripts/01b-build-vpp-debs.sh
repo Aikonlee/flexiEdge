@@ -14,6 +14,8 @@ DEBIAN_MIRROR="${DEBIAN_MIRROR:-https://deb.debian.org/debian}"
 SUITE="trixie"
 
 [[ -d "$WORK_DIR/repos/flexiRouterVPP" ]] || { echo "Run 01-fetch-components.sh first." >&2; exit 1; }
+"$ROOT_DIR/scripts/apply-component-patch.sh" flexiRouterVPP
+"$ROOT_DIR/scripts/apply-component-patch.sh" flexiRouterSB
 
 cleanup_mounts() {
   if [[ -n ${plugin_check:-} ]]; then rm -rf -- "$plugin_check"; fi
@@ -34,7 +36,11 @@ for fs in dev dev/pts proc sys run; do
 done
 
 mkdir -p "$BUILD_ROOTFS/build" "$OUT_DEBS"
-rsync -a --delete --exclude='/build-root/' "$WORK_DIR/repos/flexiRouterVPP/" "$BUILD_ROOTFS/build/vpp/"
+rsync -a --delete --exclude='/build-root/' --exclude='/build/external/downloads/' "$WORK_DIR/repos/flexiRouterVPP/" "$BUILD_ROOTFS/build/vpp/"
+# The upstream rsync excludes build-root entirely; restore its Makefile/include
+# skeleton so `make pkg-deb` can find package targets in a freshly cleaned tree.
+rsync -a --exclude='install-*' --exclude='*.deb' --exclude='*.changes' --exclude='*.buildinfo' \
+  "$WORK_DIR/repos/flexiRouterVPP/build-root/" "$BUILD_ROOTFS/build/vpp/build-root/"
 rsync -a --delete --exclude='.git' "$WORK_DIR/repos/flexiRouterSB/" "$BUILD_ROOTFS/build/vppsb/"
 
 # Integrate the sideband plugin before VPP discovers its plugin targets.
@@ -52,13 +58,17 @@ chroot "$BUILD_ROOTFS" /bin/bash -euo pipefail -c '
     build-essential git curl wget sudo python3 python3-dev \
     cmake ninja-build pkg-config debhelper dh-python \
     libssl-dev libnuma-dev libnl-3-dev libnl-route-3-dev \
-    nasm uuid-dev libmnl-dev libelf-dev bison flex
+    nasm uuid-dev libmnl-dev libelf-dev bison flex \
+    python3-setuptools python3-wheel
+
+  export PIP_NO_BUILD_ISOLATION=1
+  export PIP_DISABLE_PIP_VERSION_CHECK=1
 
   cd /build/vpp
   # Install upstream VPP build deps if supported on trixie
   make install-dep || true
-  export CFLAGS="${CFLAGS:+${CFLAGS} }-DFLEXIWAN_FEATURE"
-  export CXXFLAGS="${CXXFLAGS:+${CXXFLAGS} }-DFLEXIWAN_FEATURE"
+  export CFLAGS="${CFLAGS:+${CFLAGS} }-DFLEXIWAN_FEATURE -DFLEXIWAN_FIX"
+  export CXXFLAGS="${CXXFLAGS:+${CXXFLAGS} }-DFLEXIWAN_FEATURE -DFLEXIWAN_FIX"
   echo "[01b-build-vpp] Build flags: CFLAGS=${CFLAGS} CXXFLAGS=${CXXFLAGS}"
   # Have debhelper preserve the ELF symbols in the packaged libraries.
   export DEB_BUILD_OPTIONS="${DEB_BUILD_OPTIONS:+${DEB_BUILD_OPTIONS} }nostrip"
@@ -110,16 +120,17 @@ fi
 # Gate 2: vpp-plugin-core must ship router.so with symlinks router.so.0 and router.so.0.0.0.
 router_so=$(find "$plugin_check/core" -path '*/vpp_plugins/router.so' -print -quit)
 if [[ -z "$router_so" ]]; then
-  router_plugin_only=$(find "$plugin_check/core" -path '*/vpp_plugins/router_plugin.so' -print -quit)
-  if [[ -n "$router_plugin_only" ]]; then
-    echo '[01b-build-vpp] ERROR: Only router_plugin.so found in vpp-plugin-core; expected router.so with symlinks router.so.0 and router.so.0.0.0.' >&2
-  else
-    echo '[01b-build-vpp] ERROR: Built vpp-plugin-core package is missing vpp_plugins/router.so.' >&2
-  fi
+  # Official v26.02 + flexiRouterSB builds the conventional VPP plugin name.
+  router_so=$(find "$plugin_check/core" -path '*/vpp_plugins/router_plugin.so' -print -quit)
+fi
+if [[ -z "$router_so" ]]; then
+  echo '[01b-build-vpp] ERROR: Built vpp-plugin-core package is missing router.so/router_plugin.so.' >&2
   exit 1
 fi
 
 plugin_dir=$(dirname "$router_so")
+
+if [[ "$router_so" == */router.so ]]; then
 router_so_0="$plugin_dir/router.so.0"
 router_so_000="$plugin_dir/router.so.0.0.0"
 
@@ -143,12 +154,16 @@ if (( symlink_count < 2 )); then
   exit 1
 fi
 
+fi
+
 router_real=$(readlink -f "$router_so")
+if [[ "$router_so" == */router.so ]]; then
 router_real_0=$(readlink -f "$router_so_0")
 router_real_000=$(readlink -f "$router_so_000")
 if [[ -z "$router_real" || "$router_real" != "$router_real_0" || "$router_real" != "$router_real_000" ]]; then
   echo '[01b-build-vpp] ERROR: router.so, router.so.0, and router.so.0.0.0 do not resolve to the same target file.' >&2
   exit 1
+fi
 fi
 
 # Gate 3: check defined dynamic exports and the shared netlink dependency.
@@ -163,8 +178,13 @@ for symbol in vlib_plugin_registration tap_inject_rx_node tap_inject_tx_node tap
 done
 LC_ALL=C readelf -d "$router_real" > "$router_dynamic"
 if ! grep -Eq '\(NEEDED\).*\[librtnl\.so\.0\]$' "$router_dynamic"; then
-  echo '[01b-build-vpp] ERROR: router.so lacks required DT_NEEDED entry librtnl.so.0.' >&2
-  exit 1
+  # Official flexiRouterSB links netlink sources statically into router_plugin.so.
+  # Accept that when the netlink entry points are exported by the plugin itself.
+  if ! grep -Eq ' rtnl_stream_open$' "$router_exports" || ! grep -Eq ' netns_getns$' "$router_exports"; then
+    echo '[01b-build-vpp] ERROR: router plugin has neither DT_NEEDED librtnl.so.0 nor static netlink entry points.' >&2
+    exit 1
+  fi
+  echo '[01b-build-vpp] NOTE: netlink statically linked into router plugin (no librtnl.so.0 DT_NEEDED).'
 fi
 
 router_strings="$plugin_check/router.strings"
@@ -178,7 +198,7 @@ echo "[01b-build-vpp] Build gates passed. Checked artifact SHA256 checksums:"
 sha256sum "$api_json" "$router_so" "$router_real" "${vpp_debs[0]}" "${core_debs[0]}"
 
 echo "[01b-build-vpp] Copying built .deb packages to $OUT_DEBS..."
-for pkg in libvppinfra vpp vpp-plugin-core vpp-plugin-dpdk python3-vpp-api; do
+for pkg in libvppinfra vpp vpp-crypto-engines vpp-plugin-core vpp-plugin-dpdk python3-vpp-api; do
   files=("$DEB_DIR"/"${pkg}"_*.deb)
   (( ${#files[@]} == 1 )) || { echo "[01b-build-vpp] ERROR: Expected one $pkg package." >&2; exit 1; }
   cp -v "${files[0]}" "$OUT_DEBS/"

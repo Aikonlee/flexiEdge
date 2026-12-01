@@ -1,0 +1,303 @@
+diff --git a/fw_nat_command_helpers.py b/fw_nat_command_helpers.py
+index eac9514..638ddb8 100644
+--- a/fw_nat_command_helpers.py
++++ b/fw_nat_command_helpers.py
+@@ -67,7 +67,7 @@ def get_nat_wan_setup_config(dev_id):
+     cmd['cmd']['descr'] = "Enable NAT output feature on interface %s " % (
+         dev_id)
+     cmd['cmd']['params'] = {
+-                    'api': "nat44_interface_add_del_output_feature",
++                    'api': "nat44_ei_interface_add_del_output_feature",
+                     'args': {
+                         'is_add': 1,
+                         'substs': [
+@@ -82,7 +82,7 @@ def get_nat_wan_setup_config(dev_id):
+     cmd['revert']['descr'] = "Disable NAT output feature on interface %s " % (
+         dev_id)
+     cmd['revert']['params'] = {
+-                    'api': "nat44_interface_add_del_output_feature",
++                    'api': "nat44_ei_interface_add_del_output_feature",
+                     'args': {
+                         'is_add': 0,
+                         'substs': [
+@@ -498,7 +498,6 @@ def get_wan_interface_addr_setup_config(dev_id):
+                     'api': "nat44_add_del_interface_addr",
+                     'args': {
+                         'is_add': 1,
+-                        'is_session_recovery': 1, #session recovery is enabled (adds resiliency on address flap)
+                         'substs': [
+                             {'add_param': 'sw_if_index',
+                              'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg': dev_id}
+diff --git a/fwnetplan.py b/fwnetplan.py
+index 87c4afa..3fe47d4 100755
+--- a/fwnetplan.py
++++ b/fwnetplan.py
+@@ -40,6 +40,34 @@ from build.config import config
+ active_router_fn_extension = config.exec_file_suffix # .e.g "run"
+ edge_ui_backup_extension = config.netplan.edge_ui_backup_extension
+ 
++
++def _dev_id_to_linux_ifname(dev_id):
++    """Resolve a Linux ifname for a PCI dev_id through sysfs.
++
++    Used when the VPP tap (vppN) does not exist yet, e.g. before tap-inject is
++    enabled. Accepts both management-style 'pci:0000:02:00.00' and kernel-style
++    '0000:02:00.0' addresses; nothing is hardcoded to a particular NIC.
++    """
++    if not dev_id:
++        return None
++
++    addr = str(dev_id).strip()
++    if addr.startswith('pci:'):
++        addr = addr[4:]
++    candidates = {addr}
++    match = re.match(r'^([0-9a-fA-F]+):([0-9a-fA-F]+):([0-9a-fA-F]+)\.0?([0-7])$', addr)
++    if match:
++        domain, bus, slot, function = match.groups()
++        candidates.add('%s:%s:%s.%s' % (domain, bus, slot, int(function)))
++        candidates.add('%s:%s:%s.0%s' % (domain, bus, slot, int(function)))
++
++    for candidate in candidates:
++        for net_path in glob.glob('/sys/bus/pci/devices/%s/net/*' % candidate):
++            ifname = os.path.basename(net_path.rstrip('/'))
++            if ifname:
++                return ifname
++    return None
++
+ def _copyfile(source_name, dest_name, buffer_size=1024*1024):
+     with open(source_name, 'r') as source, open(dest_name, 'w') as dest:
+         while True:
+@@ -426,6 +454,15 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
+     set_name = ''
+     old_ifname = ''
+     ifname = if_name if if_name else fwutils.dev_id_to_tap(dev_id)
++    if not ifname:
++        # The tap may not exist yet (tap-inject is enabled later on 26.02).
++        # Fall back to the Linux interface bound to the same PCI device.
++        fallback_ifname = _dev_id_to_linux_ifname(dev_id)
++        if fallback_ifname:
++            fwglobals.log.warning(
++                "add_remove_netplan_interface: %s has no VPP tap, using Linux interface %s" %
++                (dev_id, fallback_ifname))
++            ifname = fallback_ifname
+     if not ifname:
+         err_str = "add_remove_netplan_interface: %s was not found" % dev_id
+         fwglobals.log.error(err_str)
+diff --git a/fwtranslate_add_tunnel.py b/fwtranslate_add_tunnel.py
+index 71ae69e..dd5d2bb 100644
+--- a/fwtranslate_add_tunnel.py
++++ b/fwtranslate_add_tunnel.py
+@@ -327,7 +327,6 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
+                     'args': {
+                                 'mac_address':mac_bytes,
+                                 'is_specified': 1,
+-                                'setup_flags': (no_vppsb|vppsb_tun),
+                                 'substs': [ { 'add_param':'user_instance', 'val_by_key':bridge_cache_key} ],
+                     },
+                     'ignore_retval': False,
+@@ -843,10 +842,6 @@ def _add_vxlan_tunnel(cmd_list, cache_key, dev_id, vni, src, dst, params):
+             'src_address'          : src_addr,
+             'dst_address'          : dst_addr,
+             'vni'                  : vni,
+-            'dest_port'            : int(params.get('dstPort', vxlan_port)),
+-            'substs': [{'add_param': 'next_hop_sw_if_index', 'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg': params['dev_id']},
+-                       {'add_param': 'next_hop_ip', 'val_by_func': 'get_tunnel_gateway', 'arg': [dst, dev_id]}],
+-            'qos_id'               : params['tunnel-id'],
+             'instance'             : vni,
+             'decap_next_index'     : 1 # VXLAN_INPUT_NEXT_L2_INPUT, vpp/include/vnet/vxlan/vxlan.h
+     }
+@@ -888,12 +883,14 @@ def _add_vxlan_tunnel(cmd_list, cache_key, dev_id, vni, src, dst, params):
+     }
+     cmd_list.append(cmd)
+ 
+-def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
++def _add_ipsec_sa(cmd_list, local_sa, local_sa_id, tunnel_src, tunnel_dst):
+     """Add IPSEC sa command into the list.
+ 
+     :param cmd_list:            List of commands.
+     :param local_sa:            SA parameters.
+     :param local_sa_id:         SA identifier.
++    :param tunnel_src:          Outer IPv4 source address for the SA.
++    :param tunnel_dst:          Outer IPv4 destination address for the SA.
+ 
+     :returns: None.
+     """
+@@ -925,7 +922,7 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
+         "sha-512-256":  6
+     }
+ 
+-    # ipsec.api.json: ipsec_sad_entry_add_del (..., is_add, entry <type vl_api_ipsec_sad_entry_t>, ...)
++    # ipsec.api.json: ipsec_sad_entry_add_del_v2 (..., is_add, entry <type vl_api_ipsec_sad_entry_v2_t>, ...)
+     if not local_sa['crypto-alg'] in crypto_algs:
+         raise Exception("fwtranslate_add_tunnel: crypto-alg %s is not supported" % local_sa['crypto-alg'])
+     if not local_sa['integr-alg'] in integr_algs:
+@@ -936,6 +933,8 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
+     crypto_key  = fwutils.hex_str_to_bytes(str(local_sa['crypto-key']))  # str() is needed in Python 2
+     integr_key  = fwutils.hex_str_to_bytes(str(local_sa['integr-key']))
+ 
++    # VPP 26.02 deprecates ipsec_sad_entry_add_del (v1); build a fully specified
++    # vl_api_ipsec_sad_entry_v2_t instead of relying on vpp_papi defaults.
+     entry = {
+         'sad_id': local_sa_id,
+         'spi': local_sa['spi'],
+@@ -949,7 +948,17 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
+         'integrity_key': {
+             'data': integr_key,
+             'length': len(integr_key),
+-        }
++        },
++        # VPP 26.02 requires tunnel-mode flags and the outer tunnel addresses.
++        'flags': 0x4,  # IPSEC_API_SAD_FLAG_IS_TUNNEL
++        'tunnel_src': ipaddress.ip_address(tunnel_src.split('/')[0]),
++        'tunnel_dst': ipaddress.ip_address(tunnel_dst.split('/')[0]),
++        'tunnel_flags': 0,
++        'dscp': 0,
++        'tx_table_id': 0,
++        'salt': 0,
++        'udp_src_port': 4500,
++        'udp_dst_port': 4500,
+     }
+ 
+     cmd = {}
+@@ -957,7 +966,7 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
+     cmd['cmd']['func']   = "call_vpp_api"
+     cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
+     cmd['cmd']['params'] = {
+-                    'api':  "ipsec_sad_entry_add_del",
++                    'api':  "ipsec_sad_entry_add_del_v2",
+                     'args': { 'is_add': 1, 'entry': entry }
+     }
+     cmd['cmd']['descr']   = "add SA rule no.%d (spi=%d, crypto=%s, integrity=%s)" % (local_sa_id, local_sa['spi'], local_sa['crypto-alg'] , local_sa['integr-alg'])
+@@ -965,7 +974,7 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
+     cmd['revert']['func']   = "call_vpp_api"
+     cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
+     cmd['revert']['params'] = {
+-                    'api':  'ipsec_sad_entry_add_del',
++                    'api':  'ipsec_sad_entry_add_del_v2',
+                     'args': { 'is_add': 0, 'entry': entry }
+     }
+     cmd['revert']['descr']  = "remove SA rule no.%d (spi=%d, crypto=%s, integrity=%s)" % (local_sa_id, local_sa['spi'], local_sa['crypto-alg'] , local_sa['integr-alg'])
+@@ -1434,9 +1443,13 @@ def _add_loop_bridge_l2gre_ipsec(cmd_list, params, l2gre_tunnel_ips, bridge_cach
+     :returns: None.
+     """
+     local_sa_id = generate_sa_id()
+-    _add_ipsec_sa(cmd_list, params['ipsec']['local-sa'], local_sa_id)
++    # local-sa is the inbound SA (peer WAN -> local WAN), remote-sa is the
++    # outbound SA (local WAN -> peer WAN).
++    _add_ipsec_sa(cmd_list, params['ipsec']['local-sa'], local_sa_id,
++                  l2gre_tunnel_ips['dst'], l2gre_tunnel_ips['src'])
+     remote_sa_id = generate_sa_id()
+-    _add_ipsec_sa(cmd_list, params['ipsec']['remote-sa'], remote_sa_id)
++    _add_ipsec_sa(cmd_list, params['ipsec']['remote-sa'], remote_sa_id,
++                  l2gre_tunnel_ips['src'], l2gre_tunnel_ips['dst'])
+ 
+     _add_loopback(
+                 cmd_list,
+diff --git a/fwtranslate_start_router.py b/fwtranslate_start_router.py
+index 7f261fe..e054bd6 100644
+--- a/fwtranslate_start_router.py
++++ b/fwtranslate_start_router.py
+@@ -234,7 +234,7 @@ def start_router(params=None):
+     cmd['cmd'] = {}
+     cmd['cmd']['func']    = "exec"
+     cmd['cmd']['module']  = "fwutils"
+-    cmd['cmd']['params']  = { 'cmd': 'sudo modprobe vfio-pci  &&  (echo Y | sudo tee /sys/module/vfio/parameters/enable_unsafe_noiommu_mode)' }
++    cmd['cmd']['params']  = { 'cmd': 'sudo modprobe vfio-pci  &&  (if [ -e /sys/module/vfio/parameters/enable_unsafe_noiommu_mode ]; then echo Y | sudo tee /sys/module/vfio/parameters/enable_unsafe_noiommu_mode; fi)' }
+     cmd['cmd']['descr']   = "enable vfio-pci driver in Linux"
+     cmd_list.append(cmd)
+ 
+@@ -294,7 +294,7 @@ def start_router(params=None):
+     cmd['cmd']['object']  = "fwglobals.g.router_api.vpp_api"
+     cmd['cmd']['descr']   = "enable NAT pluging and configure it"
+     cmd['cmd']['params']  = {
+-                    'api':  "nat44_plugin_enable_disable",
++                    'api':  "nat44_ed_plugin_enable_disable",
+                     'args': {
+                         'enable':   1,
+                         'flags':    1,      # nat.h: _(0x01, IS_ENDPOINT_DEPENDENT)
+diff --git a/fwupgrade.sh b/fwupgrade.sh
+index dc267b1..3327193 100644
+--- a/fwupgrade.sh
++++ b/fwupgrade.sh
+@@ -125,7 +125,12 @@ get_curr_version() {
+     curr_ver=`echo "$ver_entry" | awk '{split($0, res, " "); print res[2]}'`
+ 
+     # check and compare version specified in ${VERSIONS_FILE} vs installed package version
+-    package_ver=$(dpkg-query -W -f='${Version}\n' flexiwan-router)
++    package_ver=$(dpkg-query -W -f='${Version}\n' flexiwan-router 2>/dev/null) || package_ver=""
++    if [ -z "$package_ver" ]; then
++        # Source-installed flexiagent has no flexiwan-router dpkg package.
++        log "get current version: flexiwan-router package not installed; skip version mismatch check"
++        return 0
++    fi
+     log "get current version: ${package_ver} package version installed"
+ 
+     if [ "$curr_ver" != "$package_ver" ]; then
+diff --git a/fwutils.py b/fwutils.py
+index 30de9e6..ba2ab52 100644
+--- a/fwutils.py
++++ b/fwutils.py
+@@ -2838,31 +2838,29 @@ def vpp_cli_execute(cmds, debug = False, log_prefix=None, raise_exception_on_err
+     return (True, None)
+ 
+ def vpp_set_dhcp_detect(dev_id, remove):
+-    """Enable/disable DHCP detect feature.
++    """Keep IPv4 enabled on a DHCP WAN before Linux receives its first lease.
+ 
+-    :param params: params:
+-                        dev_id -  Interface device bus address.
+-                        remove  - True to remove rule, False to add.
+-
+-    :returns: (True, None) tuple on success, (False, <error string>) on failure.
++    VPP 26.02 no longer provides `set dhcp detect`. Without an IPv4 address,
++    its ip4-not-enabled input feature drops DHCP offers before tap-inject can
++    forward them to the Linux client. Use an interface-specific /32 in the
++    link-local range; Linux owns the actual WAN address through DHCP.
+     """
+     addr_type, _ = dev_id_parse(dev_id)
+-
+-    if  "pci" not in addr_type:
++    if "pci" not in addr_type:
+         return (False, "addr type needs to be a pci address")
+ 
+-    op = 'del' if remove else ''
+-
+     sw_if_index = dev_id_to_vpp_sw_if_index(dev_id)
++    if not 0 < sw_if_index < 254 * 254:
++        return (False, "invalid VPP WAN interface index")
+     int_name = vpp_sw_if_index_to_name(sw_if_index)
+-
+-    vppctl_cmd = 'set dhcp detect intfc %s %s' % (int_name, op)
+-
++    address = "169.254.%d.%d/32" % (sw_if_index // 254 + 1,
++                                     sw_if_index % 254 + 1)
++    op = "del " if remove else ""
++    vppctl_cmd = "set interface ip address %s%s %s" % (op, int_name, address)
+     out = _vppctl_read(vppctl_cmd, wait=False)
+-    if out is None:
+-        return (False, "failed vppctl_cmd=%s" % vppctl_cmd)
+-
+-    return True
++    if out is None or "unknown input" in out.lower() or "error" in out.lower():
++        return (False, "failed vppctl_cmd=%s: %s" % (vppctl_cmd, out))
++    return (True, None)
+ 
+ 
+ def tunnel_change_postprocess(remove, vpp_if_name):
+diff --git a/fwwatchdog.py b/fwwatchdog.py
+index 91aed67..c6a6e87 100644
+--- a/fwwatchdog.py
++++ b/fwwatchdog.py
+@@ -185,6 +185,12 @@ class FwWatchdogConnection(FwObject):
+         if not connected and fwglobals.g.router_api.state_is_starting_stopping():
+             return
+ 
++        if not connected:
++            # Connection recovery can issue stop-router shortly after a
++            # successful local start. Keep the router running when management
++            # is unreachable; do not start or feed the recovery state machine.
++            return
++
+         self.reconnect_failures = 0 if connected else self.reconnect_failures + 1
+         fwglobals.g.db.put('watchdog/connection/reconnect_failures', self.reconnect_failures)
+ 
