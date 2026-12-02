@@ -234,10 +234,10 @@ index dc267b1..3327193 100644
  
      if [ "$curr_ver" != "$package_ver" ]; then
 diff --git a/fwutils.py b/fwutils.py
-index 30de9e6..f5e06c0 100644
+index 30de9e6..cbf729d 100644
 --- a/fwutils.py
 +++ b/fwutils.py
-@@ -2837,32 +2837,46 @@ def vpp_cli_execute(cmds, debug = False, log_prefix=None, raise_exception_on_err
+@@ -2837,32 +2837,53 @@ def vpp_cli_execute(cmds, debug = False, log_prefix=None, raise_exception_on_err
  
      return (True, None)
  
@@ -276,13 +276,20 @@ index 30de9e6..f5e06c0 100644
      sw_if_index = dev_id_to_vpp_sw_if_index(dev_id)
 +    if sw_if_index is None:
 +        return (False, f"missing VPP WAN interface index for {dev_id}")
-+    if not 0 < sw_if_index < 254 * 254:
++    # VPP sw_if_index is an unsigned integer where 0 (local0) is a valid value;
++    # do not reject it as falsy. None, -1 and 0xffffffff (~0, 'invalid index')
++    # fall outside the accepted range. bool is an int subclass but not an index.
++    if isinstance(sw_if_index, bool) or not isinstance(sw_if_index, int) or \
++       not 0 <= sw_if_index < 254 * 254:
 +        return (False, "invalid VPP WAN interface index")
      int_name = vpp_sw_if_index_to_name(sw_if_index)
 -
 -    vppctl_cmd = 'set dhcp detect intfc %s %s' % (int_name, op)
 -
 +    if not int_name or not isinstance(int_name, str):
++        return (False, f"invalid VPP WAN interface name for {dev_id}")
++    # Whitespace or control characters would split or alter the vppctl tokens.
++    if any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in int_name):
 +        return (False, f"invalid VPP WAN interface name for {dev_id}")
 +    address = "169.254.%d.%d/32" % (sw_if_index // 254 + 1,
 +                                     sw_if_index % 254 + 1)
@@ -320,10 +327,10 @@ index 91aed67..c6a6e87 100644
  
 diff --git a/tests/test_vpp_set_dhcp_detect.py b/tests/test_vpp_set_dhcp_detect.py
 new file mode 100644
-index 0000000..a2c98fe
+index 0000000..1a50dcb
 --- /dev/null
 +++ b/tests/test_vpp_set_dhcp_detect.py
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,218 @@
 +import importlib.util
 +from pathlib import Path
 +import sys
@@ -402,7 +409,7 @@ index 0000000..a2c98fe
 +        self.cli.assert_not_called()
 +
 +    def test_out_of_range_index(self):
-+        for index in (0, 254 * 254):
++        for index in (-1, 0xffffffff, 254 * 254):
 +            with self.subTest(index=index):
 +                self.index.return_value = index
 +                self.assertEqual(
@@ -412,8 +419,44 @@ index 0000000..a2c98fe
 +        self.name.assert_not_called()
 +        self.cli.assert_not_called()
 +
++    def test_malformed_index_types(self):
++        for index in (True, False, "1", "", 1.0, b"1", [1], (1,), {}, object()):
++            with self.subTest(index=index):
++                self.index.return_value = index
++                self.assertEqual(
++                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False),
++                    (False, "invalid VPP WAN interface index"),
++                )
++        self.name.assert_not_called()
++        self.cli.assert_not_called()
++
++    def test_index_zero_add_and_remove(self):
++        # VPP sw_if_index 0 (local0) is a valid unsigned index, not "missing".
++        self.index.return_value = 0
++        for remove, op in ((False, ""), (True, "del ")):
++            with self.subTest(remove=remove):
++                self.cli.reset_mock()
++                self.assertEqual(
++                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=remove),
++                    (True, None),
++                )
++                self.name.assert_called_with(0)
++                self.cli.assert_called_once_with(
++                    "set interface ip address %stest-wan 169.254.1.1/32" % op,
++                    wait=False,
++                )
++
++    def test_index_upper_bound(self):
++        self.index.return_value = 254 * 254 - 1
++        self.assertEqual(
++            self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False), (True, None)
++        )
++        self.cli.assert_called_once_with(
++            "set interface ip address test-wan 169.254.254.254/32", wait=False
++        )
++
 +    def test_missing_or_invalid_name(self):
-+        for name in (None, "", 123):
++        for name in (None, "", 123, b"test-wan", ["test-wan"]):
 +            with self.subTest(name=name):
 +                self.name.return_value = name
 +                success, error = self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False)
@@ -421,17 +464,63 @@ index 0000000..a2c98fe
 +                self.assertIn(self.dev_id, error)
 +        self.cli.assert_not_called()
 +
-+    def test_cli_failures(self):
-+        for output in (
-+            None, "unknown input", "unknown interface test-wan",
-+            "expected IP4/IP6 address/length", "ERROR", "Failed", "ret=-1",
-+            "Invalid address", "No Such interface",
++    def test_whitespace_or_control_names(self):
++        for name in (
++            " ", "test wan", " test-wan", "test-wan ", "test\twan", "test-wan\n",
++            "test\rwan", "test\x00wan", "test\x0bwan", "test\x0cwan",
++            "test\x1bwan", "test\x7fwan", "test\x85wan", "test\u00a0wan",
++            "test\u2028wan",
 +        ):
-+            with self.subTest(output=output):
-+                self.cli.return_value = output
-+                success, error = self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False)
-+                self.assertFalse(success)
-+                self.assertIn(str(output), error)
++            for remove in (False, True):
++                with self.subTest(name=name, remove=remove):
++                    self.name.return_value = name
++                    success, error = self.fwutils.vpp_set_dhcp_detect(
++                        self.dev_id, remove=remove
++                    )
++                    self.assertFalse(success)
++                    self.assertIn(self.dev_id, error)
++        self.cli.assert_not_called()
++
++    def test_non_alphanumeric_names_allowed(self):
++        # Only tokenization-altering characters are rejected, not punctuation.
++        for name in ("GigabitEthernet0/8/0", "tap_1.2-3", "loop0", "vxlan_tunnel:1"):
++            with self.subTest(name=name):
++                self.cli.reset_mock()
++                self.name.return_value = name
++                self.assertEqual(
++                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False),
++                    (True, None),
++                )
++                self.cli.assert_called_once_with(
++                    "set interface ip address %s 169.254.2.2/32" % name, wait=False
++                )
++
++    def test_cli_failures(self):
++        for remove in (False, True):
++            for output in (
++                None, "unknown input", "unknown interface test-wan",
++                "expected IP4/IP6 address/length", "ERROR", "Failed", "ret=-1",
++                "Invalid address", "No Such interface",
++            ):
++                with self.subTest(output=output, remove=remove):
++                    self.cli.return_value = output
++                    success, error = self.fwutils.vpp_set_dhcp_detect(
++                        self.dev_id, remove=remove
++                    )
++                    self.assertFalse(success)
++                    self.assertIn(str(output), error)
++                    self.assertIn("failed vppctl_cmd=", error)
++                    self.fwutils.fwglobals.log.debug.assert_not_called()
++
++    def test_empty_output_success_add_and_remove(self):
++        for remove in (False, True):
++            with self.subTest(remove=remove):
++                self.cli.return_value = ""
++                self.assertEqual(
++                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=remove),
++                    (True, None),
++                )
++        self.fwutils.fwglobals.log.debug.assert_not_called()
 +
 +    def test_empty_output(self):
 +        self.assertEqual(

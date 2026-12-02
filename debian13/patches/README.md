@@ -4,7 +4,7 @@ Apply these patches only to the pinned upstream component commits:
 
 | Component | Base commit | Patch head | Source branch |
 | --- | --- | --- | --- |
-| flexiagent | `0f20bbef29c7ff285b1e787ad605fc2926c6cefc` | `de3d16c18beb539632fb4ddb904ba72de39799d2` | `Aikonlee/flexiagent` `debian-13/6.6.3` |
+| flexiagent | `0f20bbef29c7ff285b1e787ad605fc2926c6cefc` | `03a98f1711f953bb179f206f40184b57c12040d1` | `Aikonlee/flexiagent` `debian-13/6.6.3` |
 | flexiRouterSB | `a2104f327ad78af3fc40aee1388cf259d94b8677` | `f794c7f5c1ed4cbc3e631f81e552d6338c207d24` | `Aikonlee/flexiRouterSB` `debian-13/6.6.3` |
 | flexiRouterVPP | `4b0a9eba63cdf3216c2721d3bfbdb69ec292acf1` | `ab40f963af1ff0aaa513ecc62a9875becc8f07e8` | `Aikonlee/flexiRouterVPP` `fix/i211-uio-software-crypto-6.6.2` |
 
@@ -20,12 +20,22 @@ name carries the release version; `apply-component-patch.sh` reads
 
 ## What the 6.6.3 patch set carries
 
-flexiagent:
-- Rejects missing VPP interface indices and names before composing the DHCP-WAN
-  IPv4 CLI command. Detects textual CLI failures, including `unknown input`,
-  `unknown interface`, and `expected IP4/IP6 address/length`, rather than
-  reporting success. Keeps a DHCP WAN IPv4-enabled inside VPP so DHCP OFFER/ACK
-  are not dropped before tap-inject on VPP 26.02.
+flexiagent (head `03a98f1`, 5 commits over base `0f20bbe`, 8 files):
+- Rejects an `unknown input` reply (and other known unsuccessful, case-insensitive
+  or `None` CLI output) from the VPP CLI instead of reporting the DHCP-detect
+  write as success, and keeps a DHCP WAN IPv4-enabled inside VPP so DHCP
+  OFFER/ACK are not dropped before tap-inject on VPP 26.02.
+- `vpp_set_dhcp_detect` validates the VPP `sw_if_index` without rejecting index
+  zero: 0 is `local0`, a valid unsigned VPP index, so the check is
+  `0 <= index < 254*254` on a real `int` (not `bool`) instead of a falsy test.
+  `None` fails with a missing-index message; `-1`, `0xffffffff`, values
+  `>= 64516` and wrong types (str, bytes, float, list, bool, ...) fail safely
+  with `invalid VPP WAN interface index` and no `TypeError`. Index 0 derives
+  link-local `169.254.1.1/32`. Interface names that are `None`, non-str, empty,
+  or contain whitespace/control characters are rejected; no alphanumeric policy.
+  Regression tests: `tests/test_vpp_set_dhcp_detect.py`.
+- Accepted agent file hash: `fwutils.py` sha256
+  `7413445dc3080c31e012a613dd5419e8894105a9539164df9a8f5f050eea5e93`.
 
 flexiRouterSB:
 - Resolves the tap-inject TAP/link identity through the OSI netlink link lookup
