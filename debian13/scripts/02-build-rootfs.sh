@@ -75,6 +75,11 @@ apt-get -o Acquire::Languages=none update
 # shellcheck disable=SC2086
 apt-get install -y --no-install-recommends $PACKAGES
 
+# WAN monitoring binds probes to an interface and uses record-route.
+fping_bin=$(command -v fping)
+setcap cap_net_raw=ep "$fping_bin"
+[[ "$(getcap "$fping_bin")" == "$fping_bin cap_net_raw=ep" ]]
+
 # Right-click in a serial terminal must paste, not start Visual mode.
 # defaults.vim sets mouse=a after vimrc.local unless this skip is set.
 mkdir -p /etc/vim /etc/skel /root
@@ -178,6 +183,10 @@ if compgen -G "$ROOT_DIR/cache/packages/*.deb" >/dev/null; then
   fi
   if ! find "$ROOTFS/usr/lib" -type f -path '*/vpp_plugins/router_plugin.so' -print -quit | grep -q .; then
     echo '[02-build-rootfs] ERROR: Missing flexiRouterSB router_plugin.so; TAP injection is required.' >&2
+    exit 1
+  fi
+  if ! find "$ROOTFS/usr/lib" -type f -path '*/vpp_crypto_engines/openssl_crypto_engine.so' -print -quit | grep -q .; then
+    echo '[02-build-rootfs] ERROR: Missing OpenSSL software crypto engine.' >&2
     exit 1
   fi
   chroot "$ROOTFS" /bin/bash -euo pipefail -c "python3 -c 'import vpp_papi; print(vpp_papi.__file__)'"

@@ -89,7 +89,7 @@ if (( ${#core_debs[@]} != 1 )); then
   exit 1
 fi
 
-plugin_check=$(mktemp -d)
+plugin_check=$(mktemp -d "$WORK_DIR/vpp-package-check.XXXXXX")
 mkdir -p "$plugin_check/vpp" "$plugin_check/core"
 dpkg-deb -x "${vpp_debs[0]}" "$plugin_check/vpp"
 dpkg-deb -x "${core_debs[0]}" "$plugin_check/core"
@@ -191,6 +191,25 @@ router_strings="$plugin_check/router.strings"
 strings "$router_real" > "$router_strings"
 if ! grep -qF 'tap-inject enable-ip4-output interface' "$router_strings"; then
   echo '[01b-build-vpp] ERROR: router.so lacks required tap-inject CLI text (tap-inject enable-ip4-output interface).' >&2
+  exit 1
+fi
+
+# Gate 4: the matching crypto package must contain a loadable OpenSSL engine.
+crypto_debs=("$DEB_DIR"/vpp-crypto-engines_*.deb)
+if (( ${#crypto_debs[@]} != 1 )); then
+  echo '[01b-build-vpp] ERROR: Expected one vpp-crypto-engines package.' >&2
+  exit 1
+fi
+if [[ "$(dpkg-deb -f "${crypto_debs[0]}" Version)" != "$(dpkg-deb -f "${vpp_debs[0]}" Version)" ]]; then
+  echo '[01b-build-vpp] ERROR: VPP and crypto engine package versions differ.' >&2
+  exit 1
+fi
+dpkg-deb -x "${crypto_debs[0]}" "$plugin_check/crypto"
+openssl_engine=$(find "$plugin_check/crypto" -type f -path '*/vpp_crypto_engines/openssl_crypto_engine.so' -print -quit)
+if [[ -z "$openssl_engine" ]] ||
+   ! nm -D --defined-only "$openssl_engine" | awk '$NF == "__vnet_crypto_engine" { found = 1 } END { exit !found }' ||
+   ! readelf -d "$openssl_engine" | awk '/\(NEEDED\).*\[libcrypto\.so\.3\]/ { found = 1 } END { exit !found }'; then
+  echo '[01b-build-vpp] ERROR: Missing OpenSSL crypto engine registration or libcrypto dependency.' >&2
   exit 1
 fi
 

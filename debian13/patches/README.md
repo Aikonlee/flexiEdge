@@ -1,25 +1,49 @@
-# Debian 13 component patch set for flexiEdge 6.6.2
+# Debian 13 component patch set for flexiEdge 6.6.3
 
 Apply these patches only to the pinned upstream component commits:
 
-| Component | Base commit |
-| --- | --- |
-| flexiagent | `0f20bbef29c7ff285b1e787ad605fc2926c6cefc` |
-| flexiRouterSB | `a2104f327ad78af3fc40aee1388cf259d94b8677` |
-| flexiRouterVPP | `4b0a9eba63cdf3216c2721d3bfbdb69ec292acf1` |
+| Component | Base commit | Patch head | Source branch |
+| --- | --- | --- | --- |
+| flexiagent | `0f20bbef29c7ff285b1e787ad605fc2926c6cefc` | `453904fb41e9603a98ab9f651a83740f6534ebc2` | `Aikonlee/flexiagent` `debian-13/6.6.3` |
+| flexiRouterSB | `a2104f327ad78af3fc40aee1388cf259d94b8677` | `f794c7f5c1ed4cbc3e631f81e552d6338c207d24` | `Aikonlee/flexiRouterSB` `debian-13/6.6.3` |
+| flexiRouterVPP | `4b0a9eba63cdf3216c2721d3bfbdb69ec292acf1` | `ab40f963af1ff0aaa513ecc62a9875becc8f07e8` | `Aikonlee/flexiRouterVPP` `fix/i211-uio-software-crypto-6.6.2` |
+
+Each patch is the cumulative diff `base..head`; `git apply --check` was verified
+against a clean checkout of the base commit for all three components.
 
 `01-fetch-components.sh` checks out the bases and applies the patches. The VPP
 build and rootfs scripts re-check the appropriate patches before packaging;
 they fail on an unrecognized or dirty checkout instead of silently replacing
-changes. Do not run a fetch against a locally modified checkout.
+changes. Do not run a fetch against a locally modified checkout. The patch file
+name carries the release version; `apply-component-patch.sh` reads
+`FLEXI_PATCH_VERSION` (default `6.6.3`).
 
-The Agent patch fixes the unsupported VPP 26.02 DHCP-detect CLI. It assigns a
-unique link-local /32 to each DHCP WAN inside VPP so an unnumbered WAN can
-receive DHCP responses through tap-inject. It rejects unknown CLI commands.
-The target rootfs also requests broadcast DHCP replies until Linux gets a
-lease. X-1 was validated through a full Agent stop/start, DHCP lease, route,
-management WebSocket and stable VPP. A LAN forwarding or tunnel test still
-requires separate end-to-end validation.
+## What the 6.6.3 patch set carries
+
+flexiagent:
+- Rejects an `unknown input` reply from the VPP CLI instead of reporting the
+  DHCP-detect write as success, and keeps a DHCP WAN IPv4-enabled inside VPP so
+  DHCP OFFER/ACK are not dropped before tap-inject on VPP 26.02.
+
+flexiRouterSB:
+- Resolves the tap-inject TAP/link identity through the OSI netlink link lookup
+  so PCI-to-TAP mapping survives VPP 26.02 changes, replacing the previous
+  mapping path.
+
+flexiRouterVPP:
+- Exports the sideband symbols and adds the flexiWAN loopback API flags.
+- Skips DPDK TX checksum offload for I211 when the interface has it disabled.
+- Raises VPP and DPDK buffer headroom to 256 bytes.
+- Skips the polling fallback for the generic UIO handle on I211.
+- Fixes IPsec tunnel-protect RX for encapsulated L2 tunnels, with a GRE/TEB
+  regression script under `test/`.
+- Commits `src/scripts/.version` because the flexiEdge fetch scripts use
+  tagless shallow checkouts where `git describe` cannot produce the hyphenated
+  `26.02-rc0` version.
+
+Earlier 6.6.1/6.6.2 fixes (recursive FIB cover resolution after a connected
+path removal, sideband GRE device-class lookup, VPP 26.02 SA-add API) are
+included in these diffs.
 
 The Edge UI source is licensed and supplied separately through
 `EDGEUI_SOURCE`. No credentials, tokens, or per-device Wi-Fi settings belong

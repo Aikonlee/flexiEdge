@@ -27,6 +27,8 @@ ppp
 pppoe
 iptables
 iputils-ping
+fping
+libcap2-bin
 python3
 python3-venv
 python3-pip
