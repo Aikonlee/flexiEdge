@@ -4,7 +4,7 @@ Apply these patches only to the pinned upstream component commits:
 
 | Component | Base commit | Patch head | Source branch |
 | --- | --- | --- | --- |
-| flexiagent | `0f20bbef29c7ff285b1e787ad605fc2926c6cefc` | `453904fb41e9603a98ab9f651a83740f6534ebc2` | `Aikonlee/flexiagent` `debian-13/6.6.3` |
+| flexiagent | `0f20bbef29c7ff285b1e787ad605fc2926c6cefc` | `de3d16c18beb539632fb4ddb904ba72de39799d2` | `Aikonlee/flexiagent` `debian-13/6.6.3` |
 | flexiRouterSB | `a2104f327ad78af3fc40aee1388cf259d94b8677` | `f794c7f5c1ed4cbc3e631f81e552d6338c207d24` | `Aikonlee/flexiRouterSB` `debian-13/6.6.3` |
 | flexiRouterVPP | `4b0a9eba63cdf3216c2721d3bfbdb69ec292acf1` | `ab40f963af1ff0aaa513ecc62a9875becc8f07e8` | `Aikonlee/flexiRouterVPP` `fix/i211-uio-software-crypto-6.6.2` |
 
@@ -21,9 +21,11 @@ name carries the release version; `apply-component-patch.sh` reads
 ## What the 6.6.3 patch set carries
 
 flexiagent:
-- Rejects an `unknown input` reply from the VPP CLI instead of reporting the
-  DHCP-detect write as success, and keeps a DHCP WAN IPv4-enabled inside VPP so
-  DHCP OFFER/ACK are not dropped before tap-inject on VPP 26.02.
+- Rejects missing VPP interface indices and names before composing the DHCP-WAN
+  IPv4 CLI command. Detects textual CLI failures, including `unknown input`,
+  `unknown interface`, and `expected IP4/IP6 address/length`, rather than
+  reporting success. Keeps a DHCP WAN IPv4-enabled inside VPP so DHCP OFFER/ACK
+  are not dropped before tap-inject on VPP 26.02.
 
 flexiRouterSB:
 - Resolves the tap-inject TAP/link identity through the OSI netlink link lookup
