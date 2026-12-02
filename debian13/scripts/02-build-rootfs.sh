@@ -109,8 +109,12 @@ systemctl enable systemd-resolved
 systemctl enable serial-getty@ttyS0.service
 ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 
-# Disable isc-dhcp-server by default (managed dynamically by flexiagent)
-systemctl disable isc-dhcp-server || true
+# DHCP server: flexiagent drives Kea (fwdhcp_server.py: systemctl start/stop/restart
+# kea-dhcp4-server, config /etc/kea/kea-dhcp4.conf, validated with 'kea-dhcp4 -t').
+# The unit must NOT run by default: the agent starts/stops/restarts it itself, and no other
+# DHCP server daemon (ISC dhcpd, other Kea daemons) is installed. The state is asserted
+# after the rootfs is complete (see kea_state below).
+systemctl disable kea-dhcp4-server || true
 
 # Default Netplan DHCP so appliance gets IP on first boot for flexiEdge Web UI
 mkdir -p /etc/netplan
@@ -422,6 +426,9 @@ fi
 systemctl --root="$ROOTFS" disable vpp.service
 vpp_state=$(systemctl --root="$ROOTFS" is-enabled vpp.service || true)
 [[ "$vpp_state" == disabled ]] || { echo "Unexpected VPP unit state: $vpp_state" >&2; exit 1; }
+# The Agent owns the DHCP server lifecycle too. Do not boot a competing/default-enabled Kea.
+kea_state=$(systemctl --root="$ROOTFS" is-enabled kea-dhcp4-server.service || true)
+[[ "$kea_state" == disabled ]] || { echo "Unexpected Kea DHCP unit state: $kea_state" >&2; exit 1; }
 systemctl --root="$ROOTFS" is-enabled --quiet flexiwan-router.service
 
 cleanup_mounts

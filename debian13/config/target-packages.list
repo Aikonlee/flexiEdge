@@ -22,7 +22,8 @@ netplan.io
 frr
 strongswan
 openvswitch-switch
-isc-dhcp-server
+kea-dhcp4-server
+kea-common
 ppp
 pppoe
 iptables

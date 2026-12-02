@@ -1,16 +1,24 @@
-"""Regression checks for DHCP discovery on an unnumbered VPP WAN."""
+"""Regression checks for DHCP discovery on an unnumbered VPP WAN.
+
+Set FW_AGENT_DIR to the directory containing fwutils.py to test a separate
+agent checkout. By default use debian13/.work/repos/flexiagent.
+"""
 import ast
+import os
 from pathlib import Path
 import unittest
 
-SOURCE = Path(__file__).resolve().parents[1] / ".work/repos/flexiagent/fwutils.py"
+DEBIAN13 = Path(__file__).resolve().parents[1]
+SOURCE = Path(os.environ.get("FW_AGENT_DIR", DEBIAN13 / ".work/repos/flexiagent")) / "fwutils.py"
 
 
 class DhcpDetectTests(unittest.TestCase):
     def setUp(self):
         tree = ast.parse(SOURCE.read_text())
-        fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
-                  and node.name == "vpp_set_dhcp_detect")
+        names = {"_vpp_cli_reported_failure", "vpp_set_dhcp_detect"}
+        functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                     and node.name in names]
+        self.assertEqual({fn.name for fn in functions}, names)
         self.commands = []
         namespace = {
             "dev_id_parse": lambda _: ("pci", None),
@@ -18,7 +26,7 @@ class DhcpDetectTests(unittest.TestCase):
             "vpp_sw_if_index_to_name": lambda _: "GigabitEthernet2/0/0",
             "_vppctl_read": lambda command, wait=False: self.commands.append(command) or "",
         }
-        exec(compile(ast.Module(body=[fn], type_ignores=[]), str(SOURCE), "exec"), namespace)
+        exec(compile(ast.Module(body=functions, type_ignores=[]), str(SOURCE), "exec"), namespace)
         self.configure = namespace["vpp_set_dhcp_detect"]
 
     def test_enable_provides_ipv4_to_receive_dhcp_replies(self):
