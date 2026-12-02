@@ -10,7 +10,7 @@ case "$COMPONENT" in
   *) echo "Unknown component: $COMPONENT" >&2; exit 2 ;;
 esac
 REPO="$ROOT_DIR/.work/repos/$COMPONENT"
-PATCH_VERSION="${FLEXI_PATCH_VERSION:-6.6.3}"
+PATCH_VERSION="${FLEXI_PATCH_VERSION:-6.6.4}"
 PATCH="$ROOT_DIR/patches/$COMPONENT-$PATCH_VERSION-debian13.patch"
 [[ -d "$REPO/.git" && -s "$PATCH" ]] || { echo "Missing component or patch: $COMPONENT" >&2; exit 1; }
 if git -C "$REPO" apply --reverse --check "$PATCH"; then

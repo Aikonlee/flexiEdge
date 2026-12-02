@@ -36,7 +36,14 @@ for attempt in 1 2 3; do
 done
 rm -f "$WGETRC_TMP"
 
-for fs in dev dev/pts proc sys run; do
+# Prevent package maintainer scripts from starting daemons during the build.
+cat >"$LIVE_ROOTFS/usr/sbin/policy-rc.d" <<'POLICY_EOF'
+#!/bin/sh
+exit 101
+POLICY_EOF
+chmod 0755 "$LIVE_ROOTFS/usr/sbin/policy-rc.d"
+
+for fs in dev dev/pts proc sys; do
   mount --bind "/$fs" "$LIVE_ROOTFS/$fs"
 done
 
@@ -108,6 +115,8 @@ chroot "$LIVE_ROOTFS" systemctl enable serial-getty@ttyS0.service || true
 # Extract kernel and initrd for ISO boot
 cp "$LIVE_ROOTFS"/boot/vmlinuz-* "$LIVE_OUT/vmlinuz"
 cp "$LIVE_ROOTFS"/boot/initrd.img-* "$LIVE_OUT/initrd.img"
+
+rm -f "$LIVE_ROOTFS/usr/sbin/policy-rc.d"
 
 cleanup_mounts
 

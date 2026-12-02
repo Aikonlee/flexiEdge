@@ -54,7 +54,14 @@ cat <<'EOF' >"$ROOTFS/etc/hosts"
 ::1 localhost ip6-localhost ip6-loopback
 EOF
 
-for fs in dev dev/pts proc sys run; do
+# Prevent package maintainer scripts from starting daemons during the build.
+cat >"$ROOTFS/usr/sbin/policy-rc.d" <<'POLICY_EOF'
+#!/bin/sh
+exit 101
+POLICY_EOF
+chmod 0755 "$ROOTFS/usr/sbin/policy-rc.d"
+
+for fs in dev dev/pts proc sys; do
   mount --bind "/$fs" "$ROOTFS/$fs"
 done
 
@@ -107,7 +114,6 @@ systemctl enable ssh
 systemctl enable systemd-networkd
 systemctl enable systemd-resolved
 systemctl enable serial-getty@ttyS0.service
-ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 
 # DHCP server: flexiagent drives Kea (fwdhcp_server.py: systemctl start/stop/restart
 # kea-dhcp4-server, config /etc/kea/kea-dhcp4.conf, validated with 'kea-dhcp4 -t').
@@ -168,7 +174,7 @@ echo "[02-build-rootfs] Staging flexiWAN components into target rootfs..."
 mkdir -p "$ROOTFS/opt/flexiwan/src" "$ROOTFS/opt/flexiwan/bin" "$ROOTFS/etc/flexiwan/agent" "$ROOTFS/var/log/flexiwan" "$ROOTFS/var/crash"
 for repo in flexiEdge flexiagent flexiRouter flexiRouterVPP flexiRouterSB flexiWANCharts; do
   if [[ -d "$WORK_DIR/repos/$repo" ]]; then
-    rsync -a --exclude='.git' "$WORK_DIR/repos/$repo/" "$ROOTFS/opt/flexiwan/src/$repo/"
+    rsync -a --exclude='.git' --exclude='__pycache__/' "$WORK_DIR/repos/$repo/" "$ROOTFS/opt/flexiwan/src/$repo/"
   fi
 done
 [[ -d "$ROOTFS/opt/flexiwan/src/flexiagent" ]] || { echo "[02-build-rootfs] ERROR: flexiagent missing in target rootfs" >&2; exit 1; }
@@ -431,8 +437,12 @@ kea_state=$(systemctl --root="$ROOTFS" is-enabled kea-dhcp4-server.service || tr
 [[ "$kea_state" == disabled ]] || { echo "Unexpected Kea DHCP unit state: $kea_state" >&2; exit 1; }
 systemctl --root="$ROOTFS" is-enabled --quiet flexiwan-router.service
 
+rm -f "$ROOTFS/usr/sbin/policy-rc.d"
+
 cleanup_mounts
 
+# Clear the resolver copy made by the package installer during the build.
+rm -f "$ROOTFS/run/systemd/resolve/stub-resolv.conf" "$ROOTFS/etc/.resolv.conf.systemd-resolved.bak"
 ln -sfn /run/systemd/resolve/stub-resolv.conf "$ROOTFS/etc/resolv.conf"
 
 echo "[02-build-rootfs] Packing $OUT_SQUASHFS..."
