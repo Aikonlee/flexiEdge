@@ -1,4 +1,4 @@
-# Watchdog policy pending for the 6.6.4 candidate
+# Watchdog policy pending for the 6.6.5 candidate
 
 Production use is blocked. In the inherited `fwwatchdog.py`,
 `FwWatchdogConnection.update_connection_status(False)` returns before

@@ -1,18 +1,18 @@
-# Debian 13 component patch set for flexiEdge 6.6.4
+# Debian 13 component patch set for flexiEdge 6.6.5
 
-This patch set is for the 6.6.4 candidate. Watchdog policy is pending and
+This patch set is for the 6.6.5 candidate. Watchdog policy is pending and
 production use is blocked. See [the watchdog policy report](../watchdog-policy.md).
 
 | Component | Base commit | Patch head | Source branch |
 | --- | --- | --- | --- |
-| flexiagent | `0f20bbef29c7ff285b1e787ad605fc2926c6cefc` | `93b166b8dd6fd88b112d25bf9c1aa3c28d80807b` | `debian-13/6.6.4` |
+| flexiagent | `0f20bbef29c7ff285b1e787ad605fc2926c6cefc` | `0854a1947cb6018cc3ded7c2c894955f3098998b` | `debian-13/6.6.4` |
 | flexiRouterSB | `a2104f327ad78af3fc40aee1388cf259d94b8677` | `f794c7f5c1ed4cbc3e631f81e552d6338c207d24` | `debian-13/6.6.3` |
 | flexiRouterVPP | `4b0a9eba63cdf3216c2721d3bfbdb69ec292acf1` | `ab40f963af1ff0aaa513ecc62a9875becc8f07e8` | `fix/i211-uio-software-crypto-6.6.2` |
 
 Each export is the cumulative Git diff from the pinned base to the listed
 head. Applying each export to its base reproduces the corresponding head tree.
-The 6.6.4 sideband and VPP exports are byte-identical to their 6.6.3 exports.
-`apply-component-patch.sh` uses `FLEXI_PATCH_VERSION`, defaulting to `6.6.4`.
+The 6.6.5 sideband and VPP exports are byte-identical to their 6.6.4 exports.
+`apply-component-patch.sh` uses `FLEXI_PATCH_VERSION`, defaulting to `6.6.5`.
 
 The agent export adds the A08 DPDK netdev guard, A06 handling of absent
 start-router parameters, C04 atomic mode-0600 netplan writers, and C06 Kea

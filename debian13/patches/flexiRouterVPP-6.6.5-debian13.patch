@@ -1,0 +1,1257 @@
+diff --git a/build/external/packages/dpdk.mk b/build/external/packages/dpdk.mk
+index 9a908c1..812d8a0 100644
+--- a/build/external/packages/dpdk.mk
++++ b/build/external/packages/dpdk.mk
+@@ -11,7 +11,7 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ 
+-DPDK_PKTMBUF_HEADROOM        ?= 128
++DPDK_PKTMBUF_HEADROOM        ?= 256
+ DPDK_USE_LIBBSD              ?= n
+ DPDK_DEBUG                   ?= n
+ DPDK_TAP_PMD                 ?= n
+@@ -147,21 +147,6 @@ ifeq ($(shell uname), FreeBSD)
+ SED=gsed
+ endif
+ 
+-HASH := \#
+-# post-meson-setup snippet to alter rte_build_config.h
+-define dpdk_config
+-if grep -q RTE_$(1) $(dpdk_src_dir)/config/rte_config.h ; then	\
+-$(SED) -i -e 's/$(HASH)define RTE_$(1).*/$(HASH)define RTE_$(1) $(DPDK_$(1))/' \
+-	$(dpdk_src_dir)/config/rte_config.h; \
+-elif grep -q RTE_$(1) $(dpdk_build_dir)/rte_build_config.h ; then \
+-$(SED) -i -e 's/$(HASH)define RTE_$(1).*/$(HASH)define RTE_$(1) $(DPDK_$(1))/' \
+-	$(dpdk_build_dir)/rte_build_config.h; \
+-else \
+-echo '$(HASH)define RTE_$(1) $(DPDK_$(1))' \
+-	>> $(dpdk_build_dir)/rte_build_config.h ; \
+-fi
+-endef
+-
+ define dpdk_config_def
+ if [[ "$(DPDK_$(1))" == "y" ]]; then \
+     if ! grep -q "RTE_$(1)" $(dpdk_build_dir)/rte_build_config.h \
+@@ -180,6 +165,7 @@ DPDK_MESON_ARGS = \
+ 	--libdir lib \
+ 	--prefix $(dpdk_install_dir) \
+ 	-Dtests=false \
++	-Dpkt_mbuf_headroom=$(DPDK_PKTMBUF_HEADROOM) \
+ 	-Denable_driver_sdk=true \
+ 	"-Ddisable_drivers=$(DPDK_DRIVERS_DISABLED)" \
+ 	"-Ddisable_libs=$(DPDK_LIBS_DISABLED)" \
+@@ -207,8 +193,6 @@ define dpdk_config_cmds
+ 			| tee $(dpdk_config_log) && \
+ 	deactivate && \
+ 	echo "DPDK post meson configuration" && \
+-	echo "Altering rte_build_config.h" && \
+-	$(call dpdk_config,PKTMBUF_HEADROOM) && \
+ 	$(call dpdk_config_def,USE_LIBBSD)
+ endef
+ 
+@@ -219,14 +203,14 @@ endif
+ define dpdk_build_cmds
+ 	cd $(dpdk_build_dir) && \
+ 	source ../dpdk-meson-venv/bin/activate && \
+-	meson compile $(DPDK_VERBOSE_BUILD) -C . | tee $(dpdk_build_log) && \
++	PKG_CONFIG_PATH=$(dpdk_install_dir)/lib/pkgconfig meson compile $(DPDK_VERBOSE_BUILD) -C . | tee $(dpdk_build_log) && \
+ 	deactivate
+ endef
+ 
+ define dpdk_install_cmds
+ 	cd $(dpdk_build_dir) && \
+ 	source ../dpdk-meson-venv/bin/activate && \
+-	meson install && \
++	PKG_CONFIG_PATH=$(dpdk_install_dir)/lib/pkgconfig meson install && \
+ 	cd $(dpdk_install_dir)/lib && \
+ 	echo "GROUP ( $$(ls librte*.a ) )" > libdpdk.a && \
+ 	rm -rf librte*.so librte*.so.* dpdk/*/librte*.so dpdk/*/librte*.so.* && \
+diff --git a/extras/flexiwan/debian13-build-tree.patch b/extras/flexiwan/debian13-build-tree.patch
+new file mode 100644
+index 0000000..39ec689
+--- /dev/null
++++ b/extras/flexiwan/debian13-build-tree.patch
+@@ -0,0 +1,73 @@
++--- a/scripts/01b-build-vpp-debs.sh
+++++ b/scripts/01b-build-vpp-debs.sh
++@@ -89,7 +89,7 @@
++   exit 1
++ fi
++ 
++-plugin_check=$(mktemp -d)
+++plugin_check=$(mktemp -d "$WORK_DIR/vpp-package-check.XXXXXX")
++ mkdir -p "$plugin_check/vpp" "$plugin_check/core"
++ dpkg-deb -x "${vpp_debs[0]}" "$plugin_check/vpp"
++ dpkg-deb -x "${core_debs[0]}" "$plugin_check/core"
++@@ -194,6 +194,25 @@
++   exit 1
++ fi
++ 
+++# Gate 4: the matching crypto package must contain a loadable OpenSSL engine.
+++crypto_debs=("$DEB_DIR"/vpp-crypto-engines_*.deb)
+++if (( ${#crypto_debs[@]} != 1 )); then
+++  echo '[01b-build-vpp] ERROR: Expected one vpp-crypto-engines package.' >&2
+++  exit 1
+++fi
+++if [[ "$(dpkg-deb -f "${crypto_debs[0]}" Version)" != "$(dpkg-deb -f "${vpp_debs[0]}" Version)" ]]; then
+++  echo '[01b-build-vpp] ERROR: VPP and crypto engine package versions differ.' >&2
+++  exit 1
+++fi
+++dpkg-deb -x "${crypto_debs[0]}" "$plugin_check/crypto"
+++openssl_engine=$(find "$plugin_check/crypto" -type f -path '*/vpp_crypto_engines/openssl_crypto_engine.so' -print -quit)
+++if [[ -z "$openssl_engine" ]] ||
+++   ! nm -D --defined-only "$openssl_engine" | awk '$NF == "__vnet_crypto_engine" { found = 1 } END { exit !found }' ||
+++   ! readelf -d "$openssl_engine" | awk '/\(NEEDED\).*\[libcrypto\.so\.3\]/ { found = 1 } END { exit !found }'; then
+++  echo '[01b-build-vpp] ERROR: Missing OpenSSL crypto engine registration or libcrypto dependency.' >&2
+++  exit 1
+++fi
+++
++ echo "[01b-build-vpp] Build gates passed. Checked artifact SHA256 checksums:"
++ sha256sum "$api_json" "$router_so" "$router_real" "${vpp_debs[0]}" "${core_debs[0]}"
++ 
++--- a/scripts/02-build-rootfs.sh
+++++ b/scripts/02-build-rootfs.sh
++@@ -75,6 +75,11 @@
++ # shellcheck disable=SC2086
++ apt-get install -y --no-install-recommends $PACKAGES
++ 
+++# WAN monitoring binds probes to an interface and uses record-route.
+++fping_bin=$(command -v fping)
+++setcap cap_net_raw=ep "$fping_bin"
+++[[ "$(getcap "$fping_bin")" == "$fping_bin cap_net_raw=ep" ]]
+++
++ # Right-click in a serial terminal must paste, not start Visual mode.
++ # defaults.vim sets mouse=a after vimrc.local unless this skip is set.
++ mkdir -p /etc/vim /etc/skel /root
++@@ -180,6 +185,10 @@
++     echo '[02-build-rootfs] ERROR: Missing flexiRouterSB router_plugin.so; TAP injection is required.' >&2
++     exit 1
++   fi
+++  if ! find "$ROOTFS/usr/lib" -type f -path '*/vpp_crypto_engines/openssl_crypto_engine.so' -print -quit | grep -q .; then
+++    echo '[02-build-rootfs] ERROR: Missing OpenSSL software crypto engine.' >&2
+++    exit 1
+++  fi
++   chroot "$ROOTFS" /bin/bash -euo pipefail -c "python3 -c 'import vpp_papi; print(vpp_papi.__file__)'"
++ else
++   echo "[02-build-rootfs] ERROR: cache/packages has no VPP .deb files. Production ISO requires them." >&2
++--- a/config/target-packages.list
+++++ b/config/target-packages.list
++@@ -27,6 +27,8 @@
++ pppoe
++ iptables
++ iputils-ping
+++fping
+++libcap2-bin
++ python3
++ python3-venv
++ python3-pip
+diff --git a/src/cmake/plugin.cmake b/src/cmake/plugin.cmake
+index f971e5f..fd23a44 100644
+--- a/src/cmake/plugin.cmake
++++ b/src/cmake/plugin.cmake
+@@ -51,7 +51,8 @@ macro(add_vpp_plugin name)
+   add_library(${plugin_name} SHARED ${api_includes} ${PLUGIN_SOURCES})
+   target_compile_options(${plugin_name} PUBLIC ${VPP_DEFAULT_MARCH_FLAGS})
+   set_target_properties(${plugin_name} PROPERTIES NO_SONAME 1)
+-  target_compile_options(${plugin_name} PRIVATE "-fvisibility=hidden")
++  # removed: flexiWAN router plugin must export tap_inject nodes
++  # target_compile_options(${plugin_name} PRIVATE "-fvisibility=hidden")
+   target_compile_options (${plugin_name} PRIVATE "-ffunction-sections")
+   target_compile_options (${plugin_name} PRIVATE "-fdata-sections")
+   target_link_libraries (${plugin_name} "-Wl,--gc-sections")
+diff --git a/src/crypto_engines/native/aes_cbc.c b/src/crypto_engines/native/aes_cbc.c
+index a573195..3ecd000 100644
+--- a/src/crypto_engines/native/aes_cbc.c
++++ b/src/crypto_engines/native/aes_cbc.c
+@@ -100,6 +100,11 @@ decrypt:
+ static int
+ aes_cbc_cpu_probe ()
+ {
++#if defined(__x86_64__)
++  /* All x86 variants use AES-NI for key expansion. */
++  if (!clib_cpu_supports_aes ())
++    return -1;
++#endif
+ #if defined(__VAES__) && defined(__AVX512F__)
+   if (clib_cpu_supports_vaes () && clib_cpu_supports_avx512f ())
+     return 50;
+@@ -113,8 +118,7 @@ aes_cbc_cpu_probe ()
+   if (clib_cpu_supports_avx2 ())
+     return 20;
+ #elif __AES__
+-  if (clib_cpu_supports_aes ())
+-    return 10;
++  return 10;
+ #elif __aarch64__
+   if (clib_cpu_supports_aarch64_aes ())
+     return 10;
+diff --git a/src/crypto_engines/native/aes_ctr.c b/src/crypto_engines/native/aes_ctr.c
+index a53762e..f7ead36 100644
+--- a/src/crypto_engines/native/aes_ctr.c
++++ b/src/crypto_engines/native/aes_ctr.c
+@@ -83,6 +83,11 @@ foreach_aes_ctr_handler_type;
+ static int
+ probe ()
+ {
++#if defined(__x86_64__)
++  /* All x86 variants use AES-NI for key expansion. */
++  if (!clib_cpu_supports_aes ())
++    return -1;
++#endif
+ #if defined(__VAES__) && defined(__AVX512F__)
+   if (clib_cpu_supports_vaes () && clib_cpu_supports_avx512f ())
+     return 50;
+@@ -96,8 +101,7 @@ probe ()
+   if (clib_cpu_supports_avx2 ())
+     return 20;
+ #elif __AES__
+-  if (clib_cpu_supports_aes ())
+-    return 10;
++  return 10;
+ #elif __aarch64__
+   if (clib_cpu_supports_aarch64_aes ())
+     return 10;
+diff --git a/src/crypto_engines/native/aes_gcm.c b/src/crypto_engines/native/aes_gcm.c
+index efabf34..fd76e3c 100644
+--- a/src/crypto_engines/native/aes_gcm.c
++++ b/src/crypto_engines/native/aes_gcm.c
+@@ -141,6 +141,11 @@ foreach_aes_gcm_handler_type;
+ static int
+ probe ()
+ {
++#if defined(__x86_64__)
++  /* All x86 variants use AES-NI for key expansion. */
++  if (!clib_cpu_supports_aes ())
++    return -1;
++#endif
+ #if defined(__VAES__) && defined(__AVX512F__)
+   if (clib_cpu_supports_vpclmulqdq () && clib_cpu_supports_vaes () &&
+       clib_cpu_supports_avx512f ())
+@@ -155,7 +160,7 @@ probe ()
+   if (clib_cpu_supports_pclmulqdq () && clib_cpu_supports_avx2 ())
+     return 20;
+ #elif __AES__
+-  if (clib_cpu_supports_pclmulqdq () && clib_cpu_supports_aes ())
++  if (clib_cpu_supports_pclmulqdq ())
+     return 10;
+ #elif __aarch64__
+   if (clib_cpu_supports_aarch64_aes ())
+diff --git a/src/plugins/dpdk/device/common.c b/src/plugins/dpdk/device/common.c
+index 9de39b0..1b11a66 100644
+--- a/src/plugins/dpdk/device/common.c
++++ b/src/plugins/dpdk/device/common.c
+@@ -48,10 +48,12 @@ static struct
+ void
+ dpdk_device_error (dpdk_device_t * xd, char *str, int rv)
+ {
+-  dpdk_log_err ("Interface %U error %d: %s", format_dpdk_device_name,
+-		xd->device_index, rv, rte_strerror (rv));
++  const char *reason = rte_strerror (rv < 0 ? -rv : rv);
++
++  dpdk_log_err ("Interface %U: %s failed (%d): %s",
++		format_dpdk_device_name, xd->device_index, str, rv, reason);
+   xd->errors = clib_error_return (xd->errors, "%s[port:%d, errno:%d]: %s",
+-				  str, xd->port_id, rv, rte_strerror (rv));
++				  str, xd->port_id, rv, reason);
+ }
+ 
+ void
+@@ -83,7 +85,10 @@ dpdk_device_setup (dpdk_device_t * xd)
+ 
+   rv = rte_eth_dev_info_get (xd->port_id, &dev_info);
+   if (rv)
+-    dpdk_device_error (xd, "rte_eth_dev_info_get", rv);
++    {
++      dpdk_device_error (xd, "rte_eth_dev_info_get", rv);
++      goto error;
++    }
+ 
+   dpdk_log_debug ("[%u] configuring device %U", xd->port_id,
+ 		  format_dpdk_rte_device, dev_info.device);
+@@ -192,6 +197,12 @@ retry:
+       conf.intr_conf.rxq = 0;
+       goto retry;
+     }
++  if (rv < 0)
++    {
++      dpdk_device_error (xd, "rte_eth_dev_configure", rv);
++      goto error;
++    }
++  xd->conf.enable_rxq_int = conf.intr_conf.rxq;
+ 
+ #if RTE_VERSION < RTE_VERSION_NUM(21, 11, 0, 0)
+   rte_eth_dev_set_mtu (xd->port_id,
+@@ -285,12 +296,16 @@ retry:
+   xd->enabled_rx_off = rxo;
+   xd->enabled_tx_off = txo;
+ 
+-  if (xd->flags & DPDK_DEVICE_FLAG_ADMIN_UP)
+-    dpdk_device_start (xd);
+-
+   if (vec_len (xd->errors))
+     goto error;
+ 
++  if (xd->flags & DPDK_DEVICE_FLAG_ADMIN_UP)
++    {
++      dpdk_device_start (xd);
++      if (vec_len (xd->errors))
++	goto error;
++    }
++
+   return;
+ 
+ error:
+diff --git a/src/plugins/dpdk/device/device.c b/src/plugins/dpdk/device/device.c
+index 6b3edb0..7bf64e2 100644
+--- a/src/plugins/dpdk/device/device.c
++++ b/src/plugins/dpdk/device/device.c
+@@ -207,6 +207,11 @@ dpdk_buffer_tx_offload (dpdk_device_t * xd, vlib_buffer_t * b,
+   if (PREDICT_TRUE (((b->flags & VNET_BUFFER_F_OFFLOAD) | tso) == 0))
+     return;
+ 
++  /* I211 leaves a partial checksum when TX offload does not finish.
++     Peer rx-ip4-cksum then drops the frame. Send the software checksum. */
++  if (xd->conf.disable_tx_checksum_offload)
++    return;
++
+   oflags = vnet_buffer (b)->oflags;
+   ip_cksum = oflags & VNET_BUFFER_OFFLOAD_F_IP_CKSUM;
+   tcp_cksum = oflags & VNET_BUFFER_OFFLOAD_F_TCP_CKSUM;
+@@ -511,9 +516,11 @@ dpdk_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
+     {
+       if ((xd->flags & DPDK_DEVICE_FLAG_ADMIN_UP) == 0)
+ 	{
++	  clib_error_free (xd->errors);
+ 	  dpdk_device_start (xd);
+ 	  if (vec_len (xd->errors))
+-	    return clib_error_create ("Interface start failed");
++	    return clib_error_create ("Interface start failed: %U",
++				      format_dpdk_device_errors, xd);
+ 	  xd->flags |= DPDK_DEVICE_FLAG_ADMIN_UP;
+ 	  f64 now = vlib_time_now (vlib_get_main ());
+ 	  dpdk_update_counters (xd, now);
+diff --git a/src/plugins/dpdk/device/init.c b/src/plugins/dpdk/device/init.c
+index 06f5c55..62d3628 100644
+--- a/src/plugins/dpdk/device/init.c
++++ b/src/plugins/dpdk/device/init.c
+@@ -601,6 +601,14 @@ dpdk_lib_init (dpdk_main_t * dm)
+       if (devconf->disable_rxq_int)
+ 	xd->conf.enable_rxq_int = 0;
+ 
++      /* The igb PMD programs MSI-X for RX queue interrupts on I211.
++       * uio_pci_generic exposes legacy INTx only. Poll RX on this pairing.
++       */
++      struct rte_pci_device *pci = dpdk_get_pci_device (&di);
++      if (pci && pci->id.vendor_id == 0x8086 && pci->id.device_id == 0x1539 &&
++	  pci->kdrv == RTE_PCI_KDRV_UIO_GENERIC)
++	xd->conf.enable_rxq_int = 0;
++
+       dpdk_device_setup (xd);
+ 
+       /* rss queues should be configured after dpdk_device_setup() */
+diff --git a/src/scripts/.version b/src/scripts/.version
+new file mode 100644
+index 0000000..d95efbd
+--- /dev/null
++++ b/src/scripts/.version
+@@ -0,0 +1 @@
++v26.02-rc0-0-g4b0a9eb
+diff --git a/src/vlib/CMakeLists.txt b/src/vlib/CMakeLists.txt
+index b4fc177..33463a4 100644
+--- a/src/vlib/CMakeLists.txt
++++ b/src/vlib/CMakeLists.txt
+@@ -28,7 +28,7 @@ else()
+   set(VLIB_BUFFER_ALIGN ${VPP_CACHE_LINE_SIZE})
+ endif()
+ 
+-set(PRE_DATA_SIZE 128 CACHE STRING "Buffer headroom size.")
++set(PRE_DATA_SIZE 256 CACHE STRING "Buffer headroom size.")
+ 
+ if (CMAKE_BUILD_TYPE_UC STREQUAL "DEBUG")
+   set(_ss 16)
+diff --git a/src/vlib/buffer.c b/src/vlib/buffer.c
+index a7952d9..d7dbe34 100644
+--- a/src/vlib/buffer.c
++++ b/src/vlib/buffer.c
+@@ -631,6 +631,8 @@ static clib_error_t *
+ show_buffers (vlib_main_t *vm, unformat_input_t *input,
+ 	      vlib_cli_command_t *cmd)
+ {
++  vlib_cli_output (vm, "Buffer headroom: %u bytes",
++                   VLIB_BUFFER_PRE_DATA_SIZE);
+   vlib_cli_output (vm, "%U", format_vlib_buffer_pool_all, vm);
+   return 0;
+ }
+diff --git a/src/vnet/devices/tap/tap.c b/src/vnet/devices/tap/tap.c
+index 38ece0a..9637af4 100644
+--- a/src/vnet/devices/tap/tap.c
++++ b/src/vnet/devices/tap/tap.c
+@@ -58,7 +58,7 @@ tap_main_t tap_main;
+       goto error; \
+     }
+ 
+-VNET_HW_INTERFACE_CLASS (tun_device_hw_interface_class, static) = {
++VNET_HW_INTERFACE_CLASS (tun_device_hw_interface_class) = {
+   .name = "tun-device",
+   .flags = VNET_HW_INTERFACE_CLASS_FLAG_P2P,
+   .tx_hash_fn_type = VNET_HASH_FN_TYPE_IP,
+diff --git a/src/vnet/fib/fib_entry_src_rr.c b/src/vnet/fib/fib_entry_src_rr.c
+index d8bc09c..e9d3fe0 100644
+--- a/src/vnet/fib/fib_entry_src_rr.c
++++ b/src/vnet/fib/fib_entry_src_rr.c
+@@ -36,11 +36,27 @@ fib_entry_src_rr_resolve_via_connected (fib_entry_src_t *src,
+ 					const fib_entry_t *fib_entry,
+ 					const fib_entry_t *cover)
+ {
++    u32 sw_if_index = fib_entry_get_resolving_interface(
++                        fib_entry_get_index(cover));
++
++    /*
++     * Path removal can leave the cover marked attached while its
++     * remaining forwarding has no resolving interface. In that case,
++     * inherit its forwarding instead of creating a recursive path
++     * with an invalid FIB index. An invalid interface would classify
++     * the path as recursive and pass ~0 to fib_table_lock(). The caller
++     * locks the inherited path-list as it does for a non-attached cover.
++     */
++    if (INDEX_INVALID == sw_if_index)
++    {
++        fib_entry_src_rr_use_covers_pl(src, fib_entry, cover);
++        return;
++    }
++
+     const fib_route_path_t path = {
+ 	.frp_proto = fib_proto_to_dpo(fib_entry->fe_prefix.fp_proto),
+ 	.frp_addr = fib_entry->fe_prefix.fp_addr,
+-	.frp_sw_if_index = fib_entry_get_resolving_interface(
+-	                       fib_entry_get_index(cover)),
++	.frp_sw_if_index = sw_if_index,
+ 	.frp_fib_index = ~0,
+ 	.frp_weight = 1,
+     };
+diff --git a/src/vnet/interface.api b/src/vnet/interface.api
+index eea86aa..db926b5 100644
+--- a/src/vnet/interface.api
++++ b/src/vnet/interface.api
+@@ -16,6 +16,8 @@
+ 
+ option version = "3.2.3";
+ 
++typedef u32 if_flexiwan_flags;
++
+ import "vnet/interface_types.api";
+ import "vnet/ethernet/ethernet_types.api";
+ import "vnet/ip/ip_types.api";
+@@ -664,6 +666,7 @@ define create_loopback
+   u32 client_index;
+   u32 context;
+   vl_api_mac_address_t mac_address;
++  vl_api_if_flexiwan_flags_t flexiwan_flags;
+ };
+ 
+ /** \brief Create loopback interface response
+@@ -692,6 +695,7 @@ define create_loopback_instance
+   vl_api_mac_address_t mac_address;
+   bool is_specified;
+   u32 user_instance;
++  vl_api_if_flexiwan_flags_t flexiwan_flags;
+ };
+ 
+ /** \brief Create loopback interface instance response
+diff --git a/src/vnet/ipsec/esp_decrypt.c b/src/vnet/ipsec/esp_decrypt.c
+index 4797371..9e72faf 100644
+--- a/src/vnet/ipsec/esp_decrypt.c
++++ b/src/vnet/ipsec/esp_decrypt.c
+@@ -995,7 +995,7 @@ esp_decrypt_post_crypto (vlib_main_t *vm, vlib_node_runtime_t *node,
+ 
+       if (is_tun)
+ 	{
+-	  if (irt->is_protect)
++	  if (irt->is_protect && PREDICT_TRUE (next[0] != ESP_DECRYPT_NEXT_DROP))
+ 	    {
+ 	      /*
+ 	       * There are two encap possibilities
+@@ -1013,23 +1013,18 @@ esp_decrypt_post_crypto (vlib_main_t *vm, vlib_node_runtime_t *node,
+ 	       * reveal the tunnel IP and then check that this matches
+ 	       * the configured tunnel.
+ 	       */
+-	      const ipsec_tun_protect_t *itp;
+-
+-	      itp =
+-		ipsec_tun_protect_get (vnet_buffer (b)->ipsec.protect_index);
+-
+-	      if (irt->is_tunnel) // IPSec tunnel mode
+-		{
+-		  next[0] = is_ip6 ? ESP_DECRYPT_NEXT_IP6_INPUT :
+-				     ESP_DECRYPT_NEXT_IP4_INPUT;
+-		}
+-	      else if (next_header == IP_PROTOCOL_IP_IN_IP) // IPIP tunnel
++	      if (next_header == IP_PROTOCOL_IP_IN_IP)
+ 		{
++		  const ipsec_tun_protect_t *itp;
+ 		  const ip4_header_t *ip4;
+ 
++		  itp = ipsec_tun_protect_get (
++		    vnet_buffer (b)->ipsec.protect_index);
+ 		  ip4 = vlib_buffer_get_current (b);
+ 
+-		  if (!ip46_address_is_equal_v4 (&itp->itp_tun.src,
++		  if (b->current_length < sizeof (*ip4) ||
++		      !ip46_address_is_ip4 (&itp->itp_tun.src) ||
++		      !ip46_address_is_equal_v4 (&itp->itp_tun.src,
+ 						 &ip4->dst_address) ||
+ 		      !ip46_address_is_equal_v4 (&itp->itp_tun.dst,
+ 						 &ip4->src_address))
+@@ -1042,11 +1037,16 @@ esp_decrypt_post_crypto (vlib_main_t *vm, vlib_node_runtime_t *node,
+ 		}
+ 	      else if (next_header == IP_PROTOCOL_IPV6)
+ 		{
++		  const ipsec_tun_protect_t *itp;
+ 		  const ip6_header_t *ip6;
+ 
++		  itp = ipsec_tun_protect_get (
++		    vnet_buffer (b)->ipsec.protect_index);
+ 		  ip6 = vlib_buffer_get_current (b);
+ 
+-		  if (!ip46_address_is_equal_v6 (&itp->itp_tun.src,
++		  if (b->current_length < sizeof (*ip6) ||
++		      ip46_address_is_ip4 (&itp->itp_tun.src) ||
++		      !ip46_address_is_equal_v6 (&itp->itp_tun.src,
+ 						 &ip6->dst_address) ||
+ 		      !ip46_address_is_equal_v6 (&itp->itp_tun.dst,
+ 						 &ip6->src_address))
+@@ -1057,6 +1057,12 @@ esp_decrypt_post_crypto (vlib_main_t *vm, vlib_node_runtime_t *node,
+ 			ESP_DECRYPT_NEXT_DROP, pd->sa_index);
+ 		    }
+ 		}
++	      else
++		{
++		  esp_decrypt_set_next_index (
++		    b, node, vm->thread_index, ESP_DECRYPT_ERROR_TUN_NO_PROTO,
++		    0, next, ESP_DECRYPT_NEXT_DROP, pd->sa_index);
++		}
+ 	    }
+ 	}
+     }
+diff --git a/src/vnet/ipsec/ipsec_tun_in.c b/src/vnet/ipsec/ipsec_tun_in.c
+index 38f6baf..3ebb579 100644
+--- a/src/vnet/ipsec/ipsec_tun_in.c
++++ b/src/vnet/ipsec/ipsec_tun_in.c
+@@ -318,10 +318,10 @@ ipsec_tun_protect_input_inline (vlib_main_t * vm, vlib_node_runtime_t * node,
+       vnet_buffer (b[0])->ipsec.protect_index = itr0.tun_index;
+ 
+       sw_if_index0 = itr0.sw_if_index;
+-      vnet_buffer (b[0])->sw_if_index[VLIB_RX] = sw_if_index0;
+ 
+       if (PREDICT_FALSE (!vnet_sw_interface_is_admin_up (vnm, sw_if_index0)))
+ 	{
++	  vnet_buffer (b[0])->sw_if_index[VLIB_RX] = sw_if_index0;
+ 	  vlib_increment_combined_counter
+ 	    (drop_counter, thread_index, sw_if_index0, 1, len0);
+ 	  n_disabled++;
+@@ -332,23 +332,39 @@ ipsec_tun_protect_input_inline (vlib_main_t * vm, vlib_node_runtime_t * node,
+ 	}
+       else
+ 	{
+-	  if (PREDICT_TRUE (sw_if_index0 == last_sw_if_index))
++	  /*
++	   * When IPSEC_PROTECT_ENCAPED is set (tunnel-mode SA protecting an
++	   * encapsulated tunnel such as GRE/IPIP), the decrypted payload is
++	   * still an underlay tunnel-IP packet that must traverse ip4/ip6
++	   * input/lookup/local on the underlay RX interface to reach the
++	   * tunnel decap node (e.g. gre4-input). That decap node sets
++	   * sw_if_index[VLIB_RX] to the tunnel interface and increments its
++	   * RX counters. Overwriting sw_if_index[VLIB_RX] here would send
++	   * the underlay tunnel-IP packet into ip4-input on an L2 tunnel
++	   * (e.g. GRE TEB), dropping it at ip4-not-enabled.
++	   */
++	  if (!(itr0.flags & IPSEC_PROTECT_ENCAPED))
+ 	    {
+-	      n_packets++;
+-	      n_bytes += len0;
+-	    }
+-	  else
+-	    {
+-	      if (n_packets && !(itr0.flags & IPSEC_PROTECT_ENCAPED))
++	      vnet_buffer (b[0])->sw_if_index[VLIB_RX] = sw_if_index0;
++
++	      if (PREDICT_TRUE (sw_if_index0 == last_sw_if_index))
+ 		{
+-		  vlib_increment_combined_counter
+-		    (rx_counter, thread_index, last_sw_if_index,
+-		     n_packets, n_bytes);
++		  n_packets++;
++		  n_bytes += len0;
++		}
++	      else
++		{
++		  if (n_packets)
++		    {
++		      vlib_increment_combined_counter
++			(rx_counter, thread_index, last_sw_if_index,
++			 n_packets, n_bytes);
++		    }
++
++		  last_sw_if_index = sw_if_index0;
++		  n_packets = 1;
++		  n_bytes = len0;
+ 		}
+-
+-	      last_sw_if_index = sw_if_index0;
+-	      n_packets = 1;
+-	      n_bytes = len0;
+ 	    }
+ 
+ 	  //IPSEC_TUN_PROTECT_NEXT_DECRYPT;
+@@ -388,7 +404,7 @@ ipsec_tun_protect_input_inline (vlib_main_t * vm, vlib_node_runtime_t * node,
+       n_left_from -= 1;
+     }
+ 
+-  if (n_packets && !(itr0.flags & IPSEC_PROTECT_ENCAPED))
++  if (n_packets)
+     vlib_increment_combined_counter (rx_counter,
+ 				     thread_index,
+ 				     last_sw_if_index, n_packets, n_bytes);
+diff --git a/src/vpp/app/version.c b/src/vpp/app/version.c
+index 1446777..da9f241 100644
+--- a/src/vpp/app/version.c
++++ b/src/vpp/app/version.c
+@@ -81,6 +81,7 @@ show_vpe_version_command_fn (vlib_main_t * vm,
+       _("Compile date", "%s", VPP_BUILD_DATE);
+       _("Compile location", "%s", VPP_BUILD_TOPDIR);
+       _("Compiler", "%s", vpe_compiler);
++      _("Compiled buffer headroom", "%u bytes", VLIB_BUFFER_PRE_DATA_SIZE);
+       _("Current PID", "%d", getpid ());
+ #undef _
+     }
+diff --git a/src/vppinfra/CMakeLists.txt b/src/vppinfra/CMakeLists.txt
+index 131f5a5..63e3174 100644
+--- a/src/vppinfra/CMakeLists.txt
++++ b/src/vppinfra/CMakeLists.txt
+@@ -56,7 +56,7 @@ install(
+   COMPONENT vpp-dev
+ )
+ 
+-add_definitions(-fvisibility=hidden)
++# add_definitions(-fvisibility=hidden)  # removed: flexiWAN sideband needs exported nodes
+ 
+ # Ensure symbols from cJSON are exported
+ set_source_files_properties( cJSON.c jsonformat.c PROPERTIES
+diff --git a/test/fib_connected_cover_regression.sh b/test/fib_connected_cover_regression.sh
+new file mode 100644
+index 0000000..9da9d9a
+--- /dev/null
++++ b/test/fib_connected_cover_regression.sh
+@@ -0,0 +1,52 @@
++#!/usr/bin/env bash
++# Run in an isolated mount/network namespace against an extracted VPP root.
++# Usage: sudo unshare -mn --fork bash test/fib_connected_cover_regression.sh ROOT
++set -euo pipefail
++root=${1:?An extracted VPP root is required}
++mount --make-rprivate /
++mount -t sysfs sysfs "$root/sys"
++mount -t proc proc "$root/proc"
++mount -t tmpfs tmpfs "$root/dev/shm"
++ip link set lo up
++rm -f "$root/run/codex-fib.sock"
++ulimit -c 0
++chroot "$root" /usr/bin/vpp -c /etc/vpp-fib.conf &
++pid=$!
++trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
++for i in {1..50}; do
++    [[ -S "$root/run/codex-fib.sock" ]] && break
++    kill -0 "$pid"
++    sleep .2
++done
++cli() {
++    local output
++    output=$(chroot "$root" /usr/bin/vppctl -s /run/codex-fib.sock "$@")
++    if grep -Eqi 'unknown input|error:|failed' <<< "$output"; then
++        printf '%s\n' "$output" >&2
++        return 1
++    fi
++    printf '%s\n' "$output"
++}
++cli create loopback interface
++cli set interface state loop0 up
++for iteration in {1..100}; do
++    cli ip route add 198.18.0.0/24 via loop0 > /dev/null
++    cli ip route add 198.18.0.0/24 via 203.0.113.1 > /dev/null
++    cli ip route add 192.0.2.0/24 via 198.18.0.42 > /dev/null
++    cli ip route del 198.18.0.0/24 via loop0 > /dev/null
++    fib=$(cli show ip fib 198.18.0.42/32)
++    grep -q '198.18.0.42/32' <<< "$fib"
++    if grep -q 'ipv4-glean' <<< "$fib"; then
++        echo 'Stale connected forwarding after path removal' >&2
++        exit 1
++    fi
++    cli ip route add 198.18.0.0/24 via loop0 > /dev/null
++    fib=$(cli show ip fib 198.18.0.42/32)
++    grep -q 'arp-ipv4: via 198.18.0.42 loop0' <<< "$fib"
++    cli ip route del 192.0.2.0/24 via 198.18.0.42 > /dev/null
++    cli ip route del 198.18.0.0/24 via loop0 > /dev/null
++    cli ip route del 198.18.0.0/24 via 203.0.113.1 > /dev/null
++    kill -0 "$pid"
++done
++cli show version
++echo 'PASS: 100 connected-cover delete/re-add cycles; recursive forwarding recovered'
+diff --git a/test/gre_teb_ipsec_rx_regression.py b/test/gre_teb_ipsec_rx_regression.py
+new file mode 100644
+index 0000000..c941fb9
+--- /dev/null
++++ b/test/gre_teb_ipsec_rx_regression.py
+@@ -0,0 +1,553 @@
++#!/usr/bin/env python3
++"""
++Isolated regression test for VPP 26.02 GRE TEB + IPsec tunnel protect RX path.
++
++Tests against an extracted VPP rootfs inside an unshared mount/net namespace
++(or directly against the chroot rootfs) using synthetic test-only keys:
++
++  1. Positive (tunnel-mode SA protecting L2 GRE TEB, IPv4 NOT enabled on gre0):
++     Encrypted outer ESP -> ipsec4-tun-input -> esp4-decrypt-tun ->
++     ip4-input-no-checksum -> ip4-lookup -> ip4-local -> gre4-input ->
++     ethernet-input -> l2-input -> loop1 (BVI) -> ip4-icmp-echo-request
++     (NO ip4-not-enabled drop; gre0 keeps ip4-not-enabled in ip4-unicast).
++     Also verifies bidirectional reply encrypts via esp4-encrypt-tun back to pg0.
++  2. Positive (transport-mode SA protecting L2 GRE TEB, 6.4.32 compatibility):
++     Encrypted transport ESP -> ipsec4-tun-input -> esp4-decrypt-tun ->
++     l2-input -> loop3 (BVI) -> ip4-icmp-echo-request.
++  3. Negative (cross-tunnel spoofing: valid tunnel-mode SA for gre0 carrying
++     inner tunnel IP header belonging to gre2):
++     Must drop at esp4-decrypt-tun with "no tunnel protocol", never reach
++     gre4-input or loop4.
++  4. Negative (wrong SPI / unknown SA):
++     Must drop/punt at ipsec4-tun-input ("no matching tunnel"), never reach
++     esp4-decrypt-tun or gre4-input.
++  5. Negative (protected gre0 admin-down):
++     Must drop at ipsec4-tun-input ("disabled"), then recover once gre0 is up.
++  6. Negative (malformed non-IP inner protocol GRE directly inside tunnel-mode
++     is_protect SA):
++     Must drop at esp4-decrypt-tun ("no tunnel protocol"), never reach l2-input.
++
++Usage:
++  sudo python3 test/gre_teb_ipsec_rx_regression.py --root <extracted_rootfs> [--expect-baseline-fail]
++"""
++
++import argparse
++import hashlib
++import hmac
++import os
++import re
++import socket
++import struct
++import subprocess
++import sys
++import tempfile
++import time
++
++from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
++
++
++def ip4_checksum(data: bytes) -> int:
++    if len(data) % 2:
++        data += b"\x00"
++    s = sum(struct.unpack("!%dH" % (len(data) // 2), data))
++    while s >> 16:
++        s = (s & 0xFFFF) + (s >> 16)
++    return (~s) & 0xFFFF
++
++
++def build_ip4(src: str, dst: str, proto: int, payload: bytes, ttl: int = 64, ident: int = 0x1234) -> bytes:
++    total_len = 20 + len(payload)
++    hdr = struct.pack(
++        "!BBHHHBBH4s4s",
++        0x45,
++        0,
++        total_len,
++        ident,
++        0,
++        ttl,
++        proto,
++        0,
++        socket.inet_aton(src),
++        socket.inet_aton(dst),
++    )
++    csum = ip4_checksum(hdr)
++    hdr = hdr[:10] + struct.pack("!H", csum) + hdr[12:]
++    return hdr + payload
++
++
++def build_icmp_echo(ident: int, seq: int, payload: bytes = b"gre-teb-rx-test!") -> bytes:
++    hdr = struct.pack("!BBHHH", 8, 0, 0, ident, seq)
++    csum = ip4_checksum(hdr + payload)
++    return struct.pack("!BBHHH", 8, 0, csum, ident, seq) + payload
++
++
++def build_eth(dst_mac: str, src_mac: str, ethertype: int, payload: bytes) -> bytes:
++    dst = bytes.fromhex(dst_mac.replace(":", ""))
++    src = bytes.fromhex(src_mac.replace(":", ""))
++    return dst + src + struct.pack("!H", ethertype) + payload
++
++
++def build_gre_teb(inner_eth: bytes) -> bytes:
++    # Standard 4-byte GRE header: flags/ver=0, protocol=0x6558 (TEB)
++    return struct.pack("!HH", 0x0000, 0x6558) + inner_eth
++
++
++def build_esp_aes_cbc_sha256_128(
++    spi: int,
++    seq: int,
++    next_header: int,
++    plaintext: bytes,
++    enc_key: bytes,
++    auth_key: bytes,
++    iv: bytes,
++) -> bytes:
++    # RFC 4303 padding: (len(plaintext) + pad_len + 2) % 16 == 0
++    block_size = 16
++    rem = (len(plaintext) + 2) % block_size
++    pad_len = (block_size - rem) % block_size
++    padding = bytes(range(1, pad_len + 1))
++    padded = plaintext + padding + struct.pack("!BB", pad_len, next_header)
++    encryptor = Cipher(algorithms.AES(enc_key), modes.CBC(iv)).encryptor()
++    ciphertext = encryptor.update(padded) + encryptor.finalize()
++    esp_body = struct.pack("!II", spi, seq) + iv + ciphertext
++    icv = hmac.new(auth_key, esp_body, hashlib.sha256).digest()[:16]
++    return esp_body + icv
++
++
++def write_pcap(path: str, frames: list[bytes]) -> None:
++    # Global header: magic, major=2, minor=4, thiszone=0, sigfigs=0, snaplen=65535, network=1 (Ethernet)
++    with open(path, "wb") as f:
++        f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
++        for idx, frame in enumerate(frames):
++            f.write(struct.pack("<IIII", 1700000000 + idx, 0, len(frame), len(frame)))
++            f.write(frame)
++
++
++class VppSandbox:
++    def __init__(self, root: str):
++        self.root = os.path.abspath(root)
++        self.sock_in_root = "/run/vpp-gre-rx-test.sock"
++        self.conf_in_root = "/tmp/vpp-gre-rx-test.conf"
++        self.pcap_dir_in_root = "/tmp/vpp-gre-rx-pcaps"
++        self.proc = None
++
++    def start(self) -> None:
++        os.makedirs(self.root + self.pcap_dir_in_root, exist_ok=True)
++        os.makedirs(self.root + "/run", exist_ok=True)
++        sock_host = self.root + self.sock_in_root
++        if os.path.exists(sock_host):
++            os.unlink(sock_host)
++
++        conf = f"""unix {{
++  nodaemon
++  cli-listen {self.sock_in_root}
++  log /tmp/vpp-gre-rx-test.log
++  full-coredump
++}}
++api-trace {{ on }}
++buffers {{
++  buffers-per-numa 4096
++}}
++plugins {{
++  plugin default {{ disable }}
++  plugin gre_plugin.so {{ enable }}
++  plugin crypto_openssl_plugin.so {{ enable }}
++  plugin ping_plugin.so {{ enable }}
++}}
++"""
++        with open(self.root + self.conf_in_root, "w") as f:
++            f.write(conf)
++
++        # Spawn VPP inside isolated mount+net namespace + chroot
++        script = f"""
++set -e
++mount --make-rprivate /
++mkdir -p "{self.root}/proc" "{self.root}/sys" "{self.root}/dev/shm" "{self.root}/run"
++mount -t proc proc "{self.root}/proc"
++mount -t sysfs sysfs "{self.root}/sys"
++mount -t tmpfs tmpfs "{self.root}/dev/shm"
++ip link set lo up
++exec chroot "{self.root}" /usr/bin/vpp -c "{self.conf_in_root}"
++"""
++        self.proc = subprocess.Popen(
++            ["unshare", "-mn", "--fork", "bash", "-c", script],
++            stdout=subprocess.PIPE,
++            stderr=subprocess.STDOUT,
++            text=True,
++        )
++        for _ in range(100):
++            if os.path.exists(sock_host):
++                time.sleep(0.15)
++                return
++            if self.proc.poll() is not None:
++                out = self.proc.stdout.read() if self.proc.stdout else ""
++                raise RuntimeError(f"VPP exited early ({self.proc.returncode}): {out}")
++            time.sleep(0.1)
++        raise RuntimeError("Timed out waiting for VPP CLI socket")
++
++    def cli(self, cmd: str, allow_err: bool = False) -> str:
++        res = subprocess.run(
++            ["chroot", self.root, "/usr/bin/vppctl", "-s", self.sock_in_root, cmd],
++            capture_output=True,
++            text=True,
++            timeout=15,
++        )
++        out = (res.stdout or "") + (res.stderr or "")
++        if not allow_err and (res.returncode != 0 or re.search(r"unknown input|parse error|failed:", out, re.I)):
++            # Do not print raw SA add commands that carry key strings
++            safe_cmd = "<ipsec sa command redacted>" if "crypto-key" in cmd or "integ-key" in cmd else cmd
++            raise RuntimeError(f"CLI failed ({res.returncode}) for `{safe_cmd}`:\n{out}")
++        return out
++
++    def stop(self) -> None:
++        if self.proc is not None:
++            self.proc.terminate()
++            try:
++                self.proc.wait(timeout=5)
++            except subprocess.TimeoutExpired:
++                self.proc.kill()
++                self.proc.wait(timeout=5)
++            self.proc = None
++
++
++def inject_pcap(vpp: VppSandbox, name: str, pcap_in_root: str) -> str:
++    vpp.cli("clear trace")
++    vpp.cli("trace add pg-input 20")
++    vpp.cli(f"packet-generator new pcap {pcap_in_root} source pg0 name {name} limit 1")
++    vpp.cli(f"packet-generator enable {name}")
++    time.sleep(0.1)
++    vpp.cli(f"packet-generator delete {name}")
++    return vpp.cli("show trace")
++
++
++def get_rx_packets(show_int_out: str, ifname: str) -> int:
++    lines = show_int_out.splitlines()
++    for i, line in enumerate(lines):
++        if line.startswith(ifname + " ") or line.strip().startswith(ifname + " "):
++            # Look at this line and following indented counter lines
++            for sub in lines[i : i + 6]:
++                m = re.search(r"\brx packets\s+(\d+)", sub)
++                if m:
++                    return int(m.group(1))
++            return 0
++    return 0
++
++
++def run_suite(root: str, expect_baseline_fail: bool = False) -> int:
++    # Deterministic synthetic test-only keys (never printed)
++    k_enc_1 = bytes.fromhex("11" * 16)
++    k_auth_1 = bytes.fromhex("22" * 32)
++    k_enc_2 = bytes.fromhex("33" * 16)
++    k_auth_2 = bytes.fromhex("44" * 32)
++    iv_base = bytes.fromhex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf")
++
++    peer_underlay_mac = "02:00:27:fe:00:07"
++    local_underlay_mac = "02:00:27:fe:00:06"
++    peer_overlay_mac = "02:00:10:00:00:07"
++    local_overlay_mac = "02:00:10:00:00:06"
++    local_tra_mac = "02:00:20:00:00:06"
++    local_other_mac = "02:00:30:00:00:06"
++
++    vpp = VppSandbox(root)
++    try:
++        vpp.start()
++        ver = vpp.cli("show version verbose")
++        bufs = vpp.cli("show buffers")
++        print("=== VPP Version & Buffers ===")
++        for line in (ver + "\n" + bufs).splitlines():
++            if any(k in line for k in ("Version:", "headroom", "Pool Name", "default-numa-0")):
++                print(" ", line)
++        assert "256 bytes" in ver and "256 bytes" in bufs, "Expected headroom 256 bytes"
++
++        # Create underlay pg0 + BD 2 + loop2 (BVI, 10.101.0.6/31 and 10.102.0.6/31)
++        vpp.cli("create packet-generator interface pg0")
++        vpp.cli("set interface state pg0 up")
++
++        vpp.cli(f"create loopback interface mac {local_underlay_mac} instance 2")
++        vpp.cli("set interface state loop2 up")
++        vpp.cli("set interface ip address loop2 10.101.0.6/31")
++        vpp.cli("set interface ip address loop2 10.102.0.6/31")
++        vpp.cli("set interface ip address loop2 10.101.0.8/31")
++        vpp.cli("set interface l2 bridge loop2 2 bvi")
++        vpp.cli("set interface l2 bridge pg0 2")
++        vpp.cli(f"set ip neighbor static loop2 10.101.0.7 {peer_underlay_mac}")
++        vpp.cli(f"set ip neighbor static loop2 10.102.0.7 {peer_underlay_mac}")
++        vpp.cli(f"set ip neighbor static loop2 10.101.0.9 {peer_underlay_mac}")
++
++        # --- Tunnel 0 (gre0): L2 GRE TEB protected by TUNNEL-MODE IPsec SA (mirrors X-1/X-2!) ---
++        # NOTE: NO IPv4 address or IPv4 enable on gre0!
++        vpp.cli(f"create loopback interface mac {local_overlay_mac} instance 1")
++        vpp.cli("set interface state loop1 up")
++        vpp.cli("set interface ip address loop1 10.100.0.6/31")
++        vpp.cli("set interface l2 bridge loop1 1 bvi")
++        vpp.cli(f"set ip neighbor static loop1 10.100.0.7 {peer_overlay_mac}")
++
++        vpp.cli("create gre tunnel src 10.101.0.6 dst 10.101.0.7 teb instance 0")
++        vpp.cli("set interface state gre0 up")
++        vpp.cli("set interface l2 bridge gre0 1")
++
++        # SAs for gre0: tunnel mode (matching X-1/X-2 aes-cbc-128 + sha-256-128)
++        vpp.cli(
++            f"ipsec sa add 3 spi 6 esp crypto-alg aes-cbc-128 crypto-key {k_enc_1.hex()} "
++            f"integ-alg sha-256-128 integ-key {k_auth_1.hex()} "
++            f"tunnel src 10.101.0.7 dst 10.101.0.6 inbound"
++        )
++        vpp.cli(
++            f"ipsec sa add 4 spi 7 esp crypto-alg aes-cbc-128 crypto-key {k_enc_1.hex()} "
++            f"integ-alg sha-256-128 integ-key {k_auth_1.hex()} "
++            f"tunnel src 10.101.0.6 dst 10.101.0.7"
++        )
++        vpp.cli("ipsec tunnel protect gre0 sa-in 3 sa-out 4")
++
++        # --- Tunnel 1 (gre1): L2 GRE TEB protected by TRANSPORT-MODE IPsec SA (6.4.32 compat) ---
++        vpp.cli(f"create loopback interface mac {local_tra_mac} instance 3")
++        vpp.cli("set interface state loop3 up")
++        vpp.cli("set interface ip address loop3 10.100.1.6/31")
++        vpp.cli("set interface l2 bridge loop3 3 bvi")
++        vpp.cli(f"set ip neighbor static loop3 10.100.1.7 {peer_overlay_mac}")
++
++        vpp.cli("create gre tunnel src 10.102.0.6 dst 10.102.0.7 teb instance 1")
++        vpp.cli("set interface state gre1 up")
++        vpp.cli("set interface l2 bridge gre1 3")
++
++        vpp.cli(
++            f"ipsec sa add 13 spi 16 esp crypto-alg aes-cbc-128 crypto-key {k_enc_2.hex()} "
++            f"integ-alg sha-256-128 integ-key {k_auth_2.hex()} inbound"
++        )
++        vpp.cli(
++            f"ipsec sa add 14 spi 17 esp crypto-alg aes-cbc-128 crypto-key {k_enc_2.hex()} "
++            f"integ-alg sha-256-128 integ-key {k_auth_2.hex()}"
++        )
++        vpp.cli("ipsec tunnel protect gre1 sa-in 13 sa-out 14")
++
++        # --- Tunnel 2 (gre2): Second GRE TEB tunnel (for cross-tunnel spoofing negative test) ---
++        vpp.cli(f"create loopback interface mac {local_other_mac} instance 4")
++        vpp.cli("set interface state loop4 up")
++        vpp.cli("set interface ip address loop4 10.100.2.6/31")
++        vpp.cli("set interface l2 bridge loop4 4 bvi")
++
++        vpp.cli("create gre tunnel src 10.101.0.8 dst 10.101.0.9 teb instance 2")
++        vpp.cli("set interface state gre2 up")
++        vpp.cli("set interface l2 bridge gre2 4")
++
++        # Confirm gre0 truly does NOT have IPv4 enabled
++        gre0_feats = vpp.cli("show interface features gre0")
++        assert "ip4-not-enabled" in gre0_feats, f"gre0 should remain L2 without IPv4 enabled:\n{gre0_feats}"
++
++        pcap_host_dir = root + vpp.pcap_dir_in_root
++
++        # =====================================================================
++        # CASE 1: Positive - Tunnel-mode ESP protecting L2 GRE TEB (no IPv4 on gre0)
++        # =====================================================================
++        inner_icmp = build_icmp_echo(0x1111, 1)
++        inner_ip = build_ip4("10.100.0.7", "10.100.0.6", 1, inner_icmp)
++        inner_eth = build_eth(local_overlay_mac, peer_overlay_mac, 0x0800, inner_ip)
++        gre_pkt = build_ip4("10.101.0.7", "10.101.0.6", 47, build_gre_teb(inner_eth), ttl=254)
++        esp_pkt = build_esp_aes_cbc_sha256_128(6, 1, 4, gre_pkt, k_enc_1, k_auth_1, iv_base)
++        outer_frame = build_eth(
++            local_underlay_mac,
++            peer_underlay_mac,
++            0x0800,
++            build_ip4("10.101.0.7", "10.101.0.6", 50, esp_pkt),
++        )
++        write_pcap(f"{pcap_host_dir}/case1.pcap", [outer_frame])
++
++        rx_before = get_rx_packets(vpp.cli("show interface gre0"), "gre0")
++        trace1 = inject_pcap(vpp, "case1", f"{vpp.pcap_dir_in_root}/case1.pcap")
++        rx_after = get_rx_packets(vpp.cli("show interface gre0"), "gre0")
++        print("\n=== CASE 1 (Tunnel-mode GRE TEB RX, no IPv4 on gre0) ===")
++        for line in trace1.splitlines():
++            if re.match(r"^\d\d:\d\d:\d\d:\d+:|\s+rx:|ip4-local:|GRE |ICMP ", line):
++                print(" ", line)
++
++        if expect_baseline_fail:
++            assert "ip4-not-enabled" in trace1 and "rx:gre0" in trace1, (
++                f"Expected baseline reproduction of ip4-not-enabled on rx:gre0!\n{trace1}"
++            )
++            assert "gre4-input" not in trace1, "Baseline unexpectedly reached gre4-input"
++            print("BASELINE-REPRO-1 OK: reproduced esp4-decrypt-tun -> ip4-input-no-checksum -> ip4-not-enabled (rx:gre0)")
++        else:
++            assert "ip4-not-enabled" not in trace1, f"Unexpected ip4-not-enabled drop!\n{trace1}"
++            for expected_node in (
++                "ipsec4-tun-input",
++                "esp4-decrypt-tun",
++                "ip4-input-no-checksum",
++                "ip4-lookup",
++                "ip4-receive",
++                "gre4-input",
++                "ethernet-input",
++                "l2-input",
++                "l2-fwd",
++                "ip4-icmp-echo-request",
++                "gre-teb-encap",
++                "esp4-encrypt-tun",
++            ):
++                assert expected_node in trace1, f"Missing expected node `{expected_node}` in Case 1 trace!\n{trace1}"
++            assert "bvi" in trace1 and "10.100.0.6" in trace1, f"Expected loop1 BVI delivery in Case 1 trace!\n{trace1}"
++            assert rx_after - rx_before == 1, f"Expected gre0 rx packets +1 (got +{rx_after - rx_before})"
++            print(f"PASS CASE 1: GRE TEB decrypted -> gre4-input -> loop1 -> ICMP reply encrypted; gre0 rx +{rx_after - rx_before}")
++
++        # =====================================================================
++        # CASE 2: Positive - Transport-mode ESP protecting L2 GRE TEB (6.4.32 compat)
++        # =====================================================================
++        inner_icmp2 = build_icmp_echo(0x2222, 1)
++        inner_ip2 = build_ip4("10.100.1.7", "10.100.1.6", 1, inner_icmp2)
++        inner_eth2 = build_eth(local_tra_mac, peer_overlay_mac, 0x0800, inner_ip2)
++        esp_tra = build_esp_aes_cbc_sha256_128(16, 1, 47, build_gre_teb(inner_eth2), k_enc_2, k_auth_2, iv_base)
++        outer_tra = build_eth(
++            local_underlay_mac,
++            peer_underlay_mac,
++            0x0800,
++            build_ip4("10.102.0.7", "10.102.0.6", 50, esp_tra),
++        )
++        write_pcap(f"{pcap_host_dir}/case2.pcap", [outer_tra])
++        trace2 = inject_pcap(vpp, "case2", f"{vpp.pcap_dir_in_root}/case2.pcap")
++        print("\n=== CASE 2 (Transport-mode GRE TEB RX, 6.4.32 compat) ===")
++        for line in trace2.splitlines():
++            if re.match(r"^\d\d:\d\d:\d\d:\d+:|\s+rx:", line):
++                print(" ", line)
++        assert "ip4-not-enabled" not in trace2, f"Case 2 unexpected ip4-not-enabled!\n{trace2}"
++        for expected_node in ("ipsec4-tun-input", "esp4-decrypt-tun", "l2-input", "l2-fwd", "ip4-icmp-echo-request", "gre-teb-encap", "esp4-encrypt-tun"):
++            assert expected_node in trace2, f"Missing `{expected_node}` in Case 2 trace!\n{trace2}"
++        print("PASS CASE 2: Transport-mode GRE TEB -> esp4-decrypt-tun -> l2-input -> loop3 -> ICMP reply works")
++
++        # =====================================================================
++        # CASE 3: Negative - Cross-tunnel spoofing (valid gre0 SA, spoofed inner IP for gre2)
++        # =====================================================================
++        spoof_icmp = build_icmp_echo(0x3333, 1)
++        spoof_ip = build_ip4("10.100.2.7", "10.100.2.6", 1, spoof_icmp)
++        spoof_eth = build_eth(local_other_mac, peer_overlay_mac, 0x0800, spoof_ip)
++        # Inner tunnel IP targets gre2 (10.101.0.9 -> 10.101.0.8) instead of gre0 (10.101.0.7 -> 10.101.0.6)!
++        spoof_gre = build_ip4("10.101.0.9", "10.101.0.8", 47, build_gre_teb(spoof_eth), ttl=254)
++        spoof_esp = build_esp_aes_cbc_sha256_128(6, 2, 4, spoof_gre, k_enc_1, k_auth_1, iv_base)
++        spoof_frame = build_eth(
++            local_underlay_mac,
++            peer_underlay_mac,
++            0x0800,
++            build_ip4("10.101.0.7", "10.101.0.6", 50, spoof_esp),
++        )
++        write_pcap(f"{pcap_host_dir}/case3.pcap", [spoof_frame])
++        trace3 = inject_pcap(vpp, "case3", f"{vpp.pcap_dir_in_root}/case3.pcap")
++        print("\n=== CASE 3 (Negative: Cross-tunnel inner IP spoofing on gre0 SA) ===")
++        for line in trace3.splitlines():
++            if re.match(r"^\d\d:\d\d:\d\d:\d+:|\s+rx:|esp4-decrypt-tun:", line):
++                print(" ", line)
++        if expect_baseline_fail:
++            print("BASELINE-OBSERVED-3: in unfixed VPP, if (irt->is_tunnel) bypassed inner IP check -> ip4-input-no-checksum")
++        else:
++            assert "ip4-drop" in trace3 and "no tunnel protocol" in trace3, (
++                f"Expected esp4-decrypt-tun drop (no tunnel protocol) in Case 3!\n{trace3}"
++            )
++            assert "gre4-input" not in trace3 and "loop4-output" not in trace3, (
++                f"Spoofed cross-tunnel packet leaked past esp4-decrypt-tun!\n{trace3}"
++            )
++            print("PASS CASE 3: Cross-tunnel spoofed inner IP dropped at esp4-decrypt-tun (no tunnel protocol)")
++
++        # =====================================================================
++        # CASE 4: Negative - Unknown SPI / wrong SA
++        # =====================================================================
++        bad_spi_esp = build_esp_aes_cbc_sha256_128(999, 1, 4, gre_pkt, k_enc_1, k_auth_1, iv_base)
++        bad_spi_frame = build_eth(
++            local_underlay_mac,
++            peer_underlay_mac,
++            0x0800,
++            build_ip4("10.101.0.7", "10.101.0.6", 50, bad_spi_esp),
++        )
++        write_pcap(f"{pcap_host_dir}/case4.pcap", [bad_spi_frame])
++        trace4 = inject_pcap(vpp, "case4", f"{vpp.pcap_dir_in_root}/case4.pcap")
++        print("\n=== CASE 4 (Negative: Unknown SPI / wrong SA) ===")
++        for line in trace4.splitlines():
++            if re.match(r"^\d\d:\d\d:\d\d:\d+:|ipsec4-tun-input:", line):
++                print(" ", line)
++        assert "esp4-decrypt-tun" not in trace4 and "gre4-input" not in trace4, (
++            f"Unknown SPI packet should not reach decrypt/gre!\n{trace4}"
++        )
++        assert "ipsec4-no-such-tunnel" in trace4, f"Expected ipsec4-no-such-tunnel in Case 4!\n{trace4}"
++        print("PASS CASE 4: Unknown SPI rejected at ipsec4-tun-input (ipsec4-no-such-tunnel)")
++
++        # =====================================================================
++        # CASE 5: Negative - Protected interface gre0 admin-down, then recovery
++        # =====================================================================
++        vpp.cli("set interface state gre0 down")
++        esp_pkt_down = build_esp_aes_cbc_sha256_128(6, 3, 4, gre_pkt, k_enc_1, k_auth_1, iv_base)
++        down_frame = build_eth(
++            local_underlay_mac,
++            peer_underlay_mac,
++            0x0800,
++            build_ip4("10.101.0.7", "10.101.0.6", 50, esp_pkt_down),
++        )
++        write_pcap(f"{pcap_host_dir}/case5_down.pcap", [down_frame])
++        trace5_down = inject_pcap(vpp, "case5_down", f"{vpp.pcap_dir_in_root}/case5_down.pcap")
++        print("\n=== CASE 5 (Negative: gre0 admin-down) ===")
++        for line in trace5_down.splitlines():
++            if re.match(r"^\d\d:\d\d:\d\d:\d+:|\s+rx:|ipsec4-tun-input:", line):
++                print(" ", line)
++        assert "esp4-decrypt-tun" not in trace5_down and "gre4-input" not in trace5_down, (
++            f"Admin-down gre0 packet should not reach decrypt/gre!\n{trace5_down}"
++        )
++        assert "disabled" in trace5_down, f"Expected disabled drop in Case 5!\n{trace5_down}"
++        vpp.cli("set interface state gre0 up")
++
++        if not expect_baseline_fail:
++            esp_pkt_up = build_esp_aes_cbc_sha256_128(6, 4, 4, gre_pkt, k_enc_1, k_auth_1, iv_base)
++            up_frame = build_eth(
++                local_underlay_mac,
++                peer_underlay_mac,
++                0x0800,
++                build_ip4("10.101.0.7", "10.101.0.6", 50, esp_pkt_up),
++            )
++            write_pcap(f"{pcap_host_dir}/case5_up.pcap", [up_frame])
++            trace5_up = inject_pcap(vpp, "case5_up", f"{vpp.pcap_dir_in_root}/case5_up.pcap")
++            assert "gre4-input" in trace5_up and "ip4-icmp-echo-request" in trace5_up, (
++                f"Expected recovery after gre0 up!\n{trace5_up}"
++            )
++            print("PASS CASE 5: Admin-down gre0 dropped at ipsec4-tun-input (disabled), recovered on up")
++
++        # =====================================================================
++        # CASE 6: Negative - Malformed raw GRE (next_header=47) inside tunnel-mode is_protect SA
++        # =====================================================================
++        raw_gre_esp = build_esp_aes_cbc_sha256_128(6, 5, 47, build_gre_teb(inner_eth), k_enc_1, k_auth_1, iv_base)
++        raw_gre_frame = build_eth(
++            local_underlay_mac,
++            peer_underlay_mac,
++            0x0800,
++            build_ip4("10.101.0.7", "10.101.0.6", 50, raw_gre_esp),
++        )
++        write_pcap(f"{pcap_host_dir}/case6.pcap", [raw_gre_frame])
++        trace6 = inject_pcap(vpp, "case6", f"{vpp.pcap_dir_in_root}/case6.pcap")
++        print("\n=== CASE 6 (Negative: Malformed next_header=GRE inside tunnel-mode is_protect SA) ===")
++        for line in trace6.splitlines():
++            if re.match(r"^\d\d:\d\d:\d\d:\d+:|\s+rx:|esp4-decrypt-tun:", line):
++                print(" ", line)
++        if not expect_baseline_fail:
++            assert "ip4-drop" in trace6 and "no tunnel protocol" in trace6, (
++                f"Expected no tunnel protocol drop for malformed raw GRE in tunnel SA!\n{trace6}"
++            )
++            assert "l2-input" not in trace6.split("esp4-decrypt-tun")[1], (
++                f"Malformed raw GRE leaked to l2-input!\n{trace6}"
++            )
++            print("PASS CASE 6: Malformed next_header=GRE in tunnel-mode protect SA dropped cleanly")
++
++        # Final sanity: gre0 still L2 without IPv4 enabled
++        gre0_feats_after = vpp.cli("show interface features gre0")
++        assert "ip4-not-enabled" in gre0_feats_after, "gre0 must still have IPv4 disabled"
++
++        if expect_baseline_fail:
++            print("\nALL BASELINE REPRODUCTION ASSERTIONS MATCHED.")
++        else:
++            print("\nALL 6 REGRESSION TEST CASES PASSED.")
++        return 0
++    finally:
++        vpp.stop()
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--root", required=True, help="Path to extracted VPP Debian rootfs")
++    ap.add_argument("--expect-baseline-fail", action="store_true", help="Assert baseline bug reproduction")
++    args = ap.parse_args()
++    return run_suite(args.root, expect_baseline_fail=args.expect_baseline_fail)
++
++
++if __name__ == "__main__":
++    sys.exit(main())

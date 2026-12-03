@@ -1,0 +1,399 @@
+{
+  "base_os": "Debian 13 (Trixie)",
+  "build_root_is_git_checkout": false,
+  "build_root_matches_publish_worktree": true,
+  "build_status": "pre-build input inventory",
+  "cache_package_pins": {
+    "cache/packages/libvppinfra_26.02-rc0_amd64.deb": {
+      "architecture": "amd64",
+      "package": "libvppinfra",
+      "version": "26.02-rc0"
+    },
+    "cache/packages/python3-pyro4_4.82-2_all.deb": {
+      "architecture": "all",
+      "package": "python3-pyro4",
+      "version": "4.82-2"
+    },
+    "cache/packages/python3-serpent_1.41-2_all.deb": {
+      "architecture": "all",
+      "package": "python3-serpent",
+      "version": "1.41-2"
+    },
+    "cache/packages/python3-vpp-api_26.02-rc0_amd64.deb": {
+      "architecture": "amd64",
+      "package": "python3-vpp-api",
+      "version": "26.02-rc0"
+    },
+    "cache/packages/vpp-crypto-engines_26.02-rc0_amd64.deb": {
+      "architecture": "amd64",
+      "package": "vpp-crypto-engines",
+      "version": "26.02-rc0"
+    },
+    "cache/packages/vpp-plugin-core_26.02-rc0_amd64.deb": {
+      "architecture": "amd64",
+      "package": "vpp-plugin-core",
+      "version": "26.02-rc0"
+    },
+    "cache/packages/vpp-plugin-dpdk_26.02-rc0_amd64.deb": {
+      "architecture": "amd64",
+      "package": "vpp-plugin-dpdk",
+      "version": "26.02-rc0"
+    },
+    "cache/packages/vpp_26.02-rc0_amd64.deb": {
+      "architecture": "amd64",
+      "package": "vpp",
+      "version": "26.02-rc0"
+    }
+  },
+  "cache_packages_sha256": {
+    "cache/packages/libvppinfra_26.02-rc0_amd64.deb": {
+      "bytes": 805312,
+      "sha256": "1c909de818ff97cafc09d39f4c54d6a555859ad338ebc347625ebb37207855ee"
+    },
+    "cache/packages/python3-pyro4_4.82-2_all.deb": {
+      "bytes": 66408,
+      "sha256": "737c739bb1abc31567726276d68bf0ce1204bd8d97450e9adeb7567fbafa8fe0"
+    },
+    "cache/packages/python3-serpent_1.41-2_all.deb": {
+      "bytes": 10588,
+      "sha256": "7b36465b3f8623db1347a367e9a3a273aa73b57cb049290f0420b8152dd6a46f"
+    },
+    "cache/packages/python3-vpp-api_26.02-rc0_amd64.deb": {
+      "bytes": 30180,
+      "sha256": "ea114ed21993b4a8c8744dbf046ac43918e733cd24170f556de9667ff19585ab"
+    },
+    "cache/packages/vpp-crypto-engines_26.02-rc0_amd64.deb": {
+      "bytes": 4726340,
+      "sha256": "1087c6535f33de239e4a274e40b6a0286fef843ac33a1eab467d7855053c9388"
+    },
+    "cache/packages/vpp-plugin-core_26.02-rc0_amd64.deb": {
+      "bytes": 31840924,
+      "sha256": "674698ac484ac1aa8e0b3567f57e8b04e52a2f712168bed8c7ca584eac005d82"
+    },
+    "cache/packages/vpp-plugin-dpdk_26.02-rc0_amd64.deb": {
+      "bytes": 7457988,
+      "sha256": "c36ebb6f2694d1f391e0059b40464ec8a8a9cb16d4ad7aab08343ef7b05b487a"
+    },
+    "cache/packages/vpp_26.02-rc0_amd64.deb": {
+      "bytes": 38804552,
+      "sha256": "c5bf9ebe7c8f34748790244de567e7bbe53355be73208f4ddd3716bf3d4b07e6"
+    }
+  },
+  "checksum_policy": {
+    "fresh_global_policy_approval": "unresolved",
+    "fresh_template_enables_global_no_tx_checksum_offload": false,
+    "preserves_existing_canonical_global_no_tx_checksum_offload": true,
+    "x2_unconditional_generator_policy": "separate, intentionally test-scoped"
+  },
+  "edgeui_source": {
+    "path": ".work/edgeui-source/usr/share/flexiwan/agent/edgeui",
+    "provisioning": "licensed host source"
+  },
+  "flexiEdge_publish_clone": {
+    "base_commit": "7d45df496bccc53fd459fcaff4da1e5d502ea288",
+    "branch": "debian-13",
+    "detached_head": false,
+    "head_commit": "cef0321b86cdf1bd956e4478fa5fe3c9189f0f17",
+    "path": ".work/flexiedge-repo",
+    "review_state": "6.6.5 candidate changes pending Hermes review",
+    "status": [
+      "M debian13/README.md",
+      " M debian13/patches/README.md",
+      " M debian13/scripts/apply-component-patch.sh",
+      " M debian13/watchdog-policy.md",
+      "?? debian13/patches/flexiRouterSB-6.6.5-debian13.patch",
+      "?? debian13/patches/flexiRouterVPP-6.6.5-debian13.patch",
+      "?? debian13/patches/flexiagent-6.6.5-debian13.patch",
+      "?? debian13/release-6.6.5.md"
+    ],
+    "working_tree_clean": false
+  },
+  "flexiedge_version": "6.6.5",
+  "generated_at": "2026-12-03T04:28:03.754213+00:00",
+  "inventory_sha256": {
+    "README.md": {
+      "bytes": 2614,
+      "sha256": "20168398ac63efedc556d69a4b3642a04b9492e03e1421470a6df151a6ecb768"
+    },
+    "config/eula.txt": {
+      "bytes": 1161,
+      "sha256": "a75573399a760a06b61f0be8d04c25991e56eff88613517d59d8a91b13f03e2c"
+    },
+    "config/systemd/flexiwan-agent.service": {
+      "bytes": 345,
+      "sha256": "f1c4e993b3e7d718c90f08c702248d892e090c25b0294fe7b5b63a2647651d8a"
+    },
+    "config/systemd/flexiwan-router-ui.service": {
+      "bytes": 420,
+      "sha256": "6e4c2667dfb4367596d231dc30618156d839a1511c1df8d99c604c59816680b9"
+    },
+    "config/target-packages.list": {
+      "bytes": 797,
+      "sha256": "b622f40fc55c9613634ffdea822c0e94d622f3d4fb89552c198d9cd3f5da8157"
+    },
+    "installer/flexiwan-installer.sh": {
+      "bytes": 12580,
+      "sha256": "5654d5928ed0d55df858dcf5f38256412f63aad9a1b474941e77a5c8dcda6499"
+    },
+    "installer/grub/iso-grub.cfg": {
+      "bytes": 758,
+      "sha256": "57612f42e03d51d0550d1ea66d6842280cdbd1d5d0ff77d892e4a1a2da772bea"
+    },
+    "installer/recovery-reinstall.sh": {
+      "bytes": 457,
+      "sha256": "ca2bbb7995d35198a89f4ae5d877fd1831afe0b99374d924037e2d325ea5193d"
+    },
+    "patches/README.md": {
+      "bytes": 2458,
+      "sha256": "f1fb10a9e305369e186f70927b3faf30028b48d22f1f07c2181f848341bc1c16"
+    },
+    "patches/flexiRouterSB-6.6.3-debian13.patch": {
+      "bytes": 9445,
+      "sha256": "c0157f9eaa53c3e31ba8e4920a6ca3acb304be2a475355bec5c0ebcf444b7d60"
+    },
+    "patches/flexiRouterSB-6.6.4-debian13.patch": {
+      "bytes": 9445,
+      "sha256": "c0157f9eaa53c3e31ba8e4920a6ca3acb304be2a475355bec5c0ebcf444b7d60"
+    },
+    "patches/flexiRouterSB-6.6.5-debian13.patch": {
+      "bytes": 9445,
+      "sha256": "c0157f9eaa53c3e31ba8e4920a6ca3acb304be2a475355bec5c0ebcf444b7d60"
+    },
+    "patches/flexiRouterVPP-6.6.3-debian13.patch": {
+      "bytes": 51315,
+      "sha256": "0975dfd3913ff32ef02769fefeab974c087fc025cb756cc32b973c401f6b0db5"
+    },
+    "patches/flexiRouterVPP-6.6.4-debian13.patch": {
+      "bytes": 51315,
+      "sha256": "0975dfd3913ff32ef02769fefeab974c087fc025cb756cc32b973c401f6b0db5"
+    },
+    "patches/flexiRouterVPP-6.6.5-debian13.patch": {
+      "bytes": 51315,
+      "sha256": "0975dfd3913ff32ef02769fefeab974c087fc025cb756cc32b973c401f6b0db5"
+    },
+    "patches/flexiagent-6.6.3-debian13.patch": {
+      "bytes": 24849,
+      "sha256": "bd2dc764c6d9b223800aacb41619f7a76f0d670442d2445f2cbb5817a7b6e7bd"
+    },
+    "patches/flexiagent-6.6.4-debian13.patch": {
+      "bytes": 89078,
+      "sha256": "66814e6be2642279da955db898988146aea278cf293886e9dab9ab23e8274c32"
+    },
+    "patches/flexiagent-6.6.5-debian13.patch": {
+      "bytes": 94027,
+      "sha256": "4e26487ded80ac420cf9afaad8639e5fe23626b54f37709d48f026f02371051c"
+    },
+    "release-6.6.5.md": {
+      "bytes": 722,
+      "sha256": "e9c2544f99533031db3a31e2273a350f2bbae8e41186f2c84faad4aff766c67c"
+    },
+    "scripts/00-bootstrap-host.sh": {
+      "bytes": 868,
+      "sha256": "533fe39974a0064108e42675fc284573b68caad819f91d3eac9bce8e821fa388"
+    },
+    "scripts/00-sudo-build-helper.sh": {
+      "bytes": 4053,
+      "sha256": "36088017a14b77229acf7fb2a883865915119a14bb6742ab588e3225a568d0e2"
+    },
+    "scripts/00-sudo-build-helper.sh.tmp": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "scripts/01-fetch-components-official.sh": {
+      "bytes": 3931,
+      "sha256": "773aa8b8cea1897d7815841d04882a94d759d21855dc10868487c5ccc8bba093"
+    },
+    "scripts/01-fetch-components.sh": {
+      "bytes": 3187,
+      "sha256": "3a33249eaf1feceba420b7ad6bcb2bf0f24347ef799ce8102cdc42222c8d2bb8"
+    },
+    "scripts/01b-build-vpp-debs.sh": {
+      "bytes": 9640,
+      "sha256": "37853d1add147c55b1f13ad8c213e5395120d28602e291bd0b75c85ea6b2b2cb"
+    },
+    "scripts/02-build-rootfs.sh": {
+      "bytes": 17379,
+      "sha256": "e3c06bf09485af23306fa6f116bbffea38cad55f559f5868e4dea90d7a4f6cd6"
+    },
+    "scripts/03-build-installer-live.sh": {
+      "bytes": 4168,
+      "sha256": "18f8db1c6e78a465bf017e00d1190cfd571bc5b08ee8a3fae94d452fee014af4"
+    },
+    "scripts/04-build-iso.sh": {
+      "bytes": 2328,
+      "sha256": "ab0f27ea5226a6c3291aac6385f30be929036dc31b3a41c343faa0dfa8744605"
+    },
+    "scripts/apply-component-patch.sh": {
+      "bytes": 1152,
+      "sha256": "c5dacd1076497e88f16d8b37a380f9bfc2ad8ffc39a58c7e02307c5c930bb56b"
+    },
+    "scripts/build-all.sh": {
+      "bytes": 639,
+      "sha256": "157530b492aa6610d9073aa179a3321ad3dbed378e137e6cb0b6ea14f17dff65"
+    },
+    "scripts/fix-edgeui-checker.py": {
+      "bytes": 694,
+      "sha256": "300274dab3344456ec5ceeb98fb087531e60e32e592c4fd963b48b9c4fd9e83a"
+    },
+    "scripts/fix-edgeui-interfaces.py": {
+      "bytes": 1897,
+      "sha256": "14f32251b9fd1904f2521506cd45bd3625c1a215a6f69d97093062b9ce651742"
+    },
+    "scripts/fix-edgeui-pyjwt.py": {
+      "bytes": 852,
+      "sha256": "d9d855186f6bfe04b3363812f30946dd276e471bfb4b5296d8a0be59abb3b9aa"
+    },
+    "scripts/fix-edgeui-stop.py": {
+      "bytes": 1452,
+      "sha256": "6158e5abf36ce2eb937f4bb179758ac2b258c638efe7432b386c1bacd864a26e"
+    },
+    "scripts/install-edgeui.sh": {
+      "bytes": 1245,
+      "sha256": "aed4f1cd3c4962b6e245311536e8a5c611f6629888b8cbb040d50ca2bfbe5184"
+    },
+    "scripts/test-dhcp-detect.py": {
+      "bytes": 2195,
+      "sha256": "1c59dba7fb888bf3ab3766ca8976adb84058f93a936abb17d4d00fe805339624"
+    },
+    "scripts/test-iso-qemu.sh": {
+      "bytes": 1619,
+      "sha256": "4b39f8d93875988b422fbc3977c80795fd9a2ece5fd2b42c3948f500a766a017"
+    },
+    "scripts/test-kea-alignment.py": {
+      "bytes": 15366,
+      "sha256": "d27160c2d1219f515ddcc37f2f0ff765c92f3a7ef8c74e4389f4a381df058440"
+    },
+    "watchdog-policy.md": {
+      "bytes": 841,
+      "sha256": "a202bdbe5283faf3f4dfb23e675873f87d76577418329b8502a47e90c7acfaee"
+    }
+  },
+  "production_ready": false,
+  "release": "release6.6.5",
+  "release_status": "candidate",
+  "release_version_input": {
+    "bytes": 6,
+    "sha256": "7c23b0e9de404054294f7b138c48ade912fa4d215881462cef3b78eb292decf8"
+  },
+  "repositories": [
+    {
+      "base_commit": "0f20bbef29c7ff285b1e787ad605fc2926c6cefc",
+      "base_provenance": {
+        "commit": "0f20bbef29c7ff285b1e787ad605fc2926c6cefc",
+        "tag": "v6.6.0"
+      },
+      "branch": "debian-13/6.6.4",
+      "detached_head": false,
+      "head_commit": "0854a1947cb6018cc3ded7c2c894955f3098998b",
+      "head_tree": "758ff42f49ddbfd95b65e2e93dd72029b7516c7a",
+      "name": "flexiagent",
+      "patch": {
+        "bytes": 94027,
+        "file": "patches/flexiagent-6.6.5-debian13.patch",
+        "sha256": "4e26487ded80ac420cf9afaad8639e5fe23626b54f37709d48f026f02371051c"
+      },
+      "path": ".work/repos/flexiagent",
+      "remotes": {
+        "origin": {
+          "fetch": "https://github.com/Aikonlee/flexiagent.git",
+          "push": "https://github.com/Aikonlee/flexiagent.git"
+        }
+      },
+      "working_tree_clean": true
+    },
+    {
+      "base_commit": "a5097c1a09b914eaf5ee5a3c7d6c1b31b26df5f9",
+      "base_provenance": {
+        "commit": "a5097c1a09b914eaf5ee5a3c7d6c1b31b26df5f9",
+        "tag": "v21.01.03"
+      },
+      "branch": null,
+      "detached_head": true,
+      "head_commit": "a5097c1a09b914eaf5ee5a3c7d6c1b31b26df5f9",
+      "name": "flexiRouter",
+      "path": ".work/repos/flexiRouter",
+      "remotes": {
+        "origin": {
+          "fetch": "https://github.com/Aikonlee/flexiRouter.git",
+          "push": "https://github.com/Aikonlee/flexiRouter.git"
+        }
+      },
+      "working_tree_clean": true
+    },
+    {
+      "base_commit": "4b0a9eba63cdf3216c2721d3bfbdb69ec292acf1",
+      "base_provenance": {
+        "commit": "4b0a9eba63cdf3216c2721d3bfbdb69ec292acf1",
+        "tag": "v26.02-rc0"
+      },
+      "branch": "fix/i211-uio-software-crypto-6.6.2",
+      "detached_head": false,
+      "head_commit": "ab40f963af1ff0aaa513ecc62a9875becc8f07e8",
+      "head_tree": "b4faaca77fe60d0e2d14513e25956448379b749e",
+      "name": "flexiRouterVPP",
+      "patch": {
+        "bytes": 51315,
+        "file": "patches/flexiRouterVPP-6.6.5-debian13.patch",
+        "sha256": "0975dfd3913ff32ef02769fefeab974c087fc025cb756cc32b973c401f6b0db5"
+      },
+      "path": ".work/repos/flexiRouterVPP",
+      "remotes": {
+        "origin": {
+          "fetch": "https://github.com/Aikonlee/flexiRouterVPP.git",
+          "push": "https://github.com/Aikonlee/flexiRouterVPP.git"
+        }
+      },
+      "working_tree_clean": true
+    },
+    {
+      "base_commit": "a2104f327ad78af3fc40aee1388cf259d94b8677",
+      "base_provenance": {
+        "commit": "a2104f327ad78af3fc40aee1388cf259d94b8677",
+        "tag": "v21.01.02.09.13-rc0"
+      },
+      "branch": "debian-13/6.6.3",
+      "detached_head": false,
+      "head_commit": "f794c7f5c1ed4cbc3e631f81e552d6338c207d24",
+      "head_tree": "4a7db255de1336bf7def255f78539a7ca1d8a3c8",
+      "name": "flexiRouterSB",
+      "patch": {
+        "bytes": 9445,
+        "file": "patches/flexiRouterSB-6.6.5-debian13.patch",
+        "sha256": "c0157f9eaa53c3e31ba8e4920a6ca3acb304be2a475355bec5c0ebcf444b7d60"
+      },
+      "path": ".work/repos/flexiRouterSB",
+      "remotes": {
+        "origin": {
+          "fetch": "https://github.com/Aikonlee/flexiRouterSB.git",
+          "push": "https://github.com/Aikonlee/flexiRouterSB.git"
+        }
+      },
+      "working_tree_clean": true
+    },
+    {
+      "base_commit": "acc9f21abc1f09792f5a927254004de556f1e1d0",
+      "base_provenance": {
+        "commit": "acc9f21abc1f09792f5a927254004de556f1e1d0",
+        "ref": "master"
+      },
+      "branch": "master",
+      "detached_head": false,
+      "head_commit": "acc9f21abc1f09792f5a927254004de556f1e1d0",
+      "name": "flexiWANCharts",
+      "path": ".work/repos/flexiWANCharts",
+      "remotes": {
+        "origin": {
+          "fetch": "https://github.com/Aikonlee/flexiWANCharts.git",
+          "push": "https://github.com/Aikonlee/flexiWANCharts.git"
+        }
+      },
+      "working_tree_clean": true
+    }
+  ],
+  "reused_vpp_binary_sha256": {
+    "usr/bin/vpp": "d7af3e899bcc2c5a79c1a3f31915e226994983cc4c97aee358cc28ca808c7f99",
+    "usr/lib/x86_64-linux-gnu/libvnet.so.26.02": "204d6c3d2a3cfb39693acb90c99a59e38c166a98e5d6282ce8855ee8e4ceb388",
+    "usr/lib/x86_64-linux-gnu/vpp_plugins/dpdk_plugin.so": "e754b3a2de42d1e119b9b6c1fccc086ec167be2a21eb89fd28cc6bf3feaf40d3"
+  },
+  "watchdog_policy": "pending"
+}

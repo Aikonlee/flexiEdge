@@ -31,7 +31,7 @@ Output is written to `dist/flexiEdge.trixie.6.5.1.iso` and `dist/flexiEdge.trixi
 3. `scripts/03-build-installer-live.sh` — Builds the minimal Debian 13 Live installer environment with `flexiwan-installer.sh` auto-launched on `tty1` and `ttyS0`.
 4. `scripts/04-build-iso.sh` — Generates the UEFI EFI boot image and packages the final Hybrid ISO with `xorriso`.
 
-## 6.6.4 candidate on the maintained build host
+## 6.6.5 candidate on the maintained build host
 
 Production use is blocked pending [watchdog policy review](watchdog-policy.md).
 Use the reviewed component checkouts and verified cached VPP packages. The
@@ -39,6 +39,8 @@ host's fixed sudo helper reads the version from `.work/release-version` and
 supplies the licensed Edge UI source. With the release coordinator's build
 authorization, run phases `02`, `03`, and `04` in sequence through that helper.
 Phase 02 embeds `.work/manifest.json` in the rootfs. Refresh it from the actual
-source and build inputs after the publishing commit and before starting phase
+reviewed source and build inputs before starting phase
 02. Fetch, build-all, and VPP rebuild phases are outside this candidate build
 because they replace the reviewed inputs.
+
+See [the 6.6.5 release notes](release-6.6.5.md) for checksum-policy scope.

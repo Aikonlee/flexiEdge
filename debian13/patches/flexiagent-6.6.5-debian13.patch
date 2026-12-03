@@ -1,0 +1,2023 @@
+diff --git a/fw_nat_command_helpers.py b/fw_nat_command_helpers.py
+index eac9514..638ddb8 100644
+--- a/fw_nat_command_helpers.py
++++ b/fw_nat_command_helpers.py
+@@ -67,7 +67,7 @@ def get_nat_wan_setup_config(dev_id):
+     cmd['cmd']['descr'] = "Enable NAT output feature on interface %s " % (
+         dev_id)
+     cmd['cmd']['params'] = {
+-                    'api': "nat44_interface_add_del_output_feature",
++                    'api': "nat44_ei_interface_add_del_output_feature",
+                     'args': {
+                         'is_add': 1,
+                         'substs': [
+@@ -82,7 +82,7 @@ def get_nat_wan_setup_config(dev_id):
+     cmd['revert']['descr'] = "Disable NAT output feature on interface %s " % (
+         dev_id)
+     cmd['revert']['params'] = {
+-                    'api': "nat44_interface_add_del_output_feature",
++                    'api': "nat44_ei_interface_add_del_output_feature",
+                     'args': {
+                         'is_add': 0,
+                         'substs': [
+@@ -498,7 +498,6 @@ def get_wan_interface_addr_setup_config(dev_id):
+                     'api': "nat44_add_del_interface_addr",
+                     'args': {
+                         'is_add': 1,
+-                        'is_session_recovery': 1, #session recovery is enabled (adds resiliency on address flap)
+                         'substs': [
+                             {'add_param': 'sw_if_index',
+                              'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg': dev_id}
+diff --git a/fwdhcp_server.py b/fwdhcp_server.py
+index 058cf8d..4ff1650 100644
+--- a/fwdhcp_server.py
++++ b/fwdhcp_server.py
+@@ -315,7 +315,7 @@ class FwDhcpServer(FwObject):
+         # add interface to the listen interfaces
+         int_configs = self.config['Dhcp4']['interfaces-config']['interfaces']
+         if not '*' in int_configs:
+-            self.config['Dhcp4']['interfaces-config'] = ['*']
++            self.config['Dhcp4']['interfaces-config']['interfaces'] = ['*']
+ 
+         if preserve_ip:
+             self.ips_to_drop_release.update(map(str.strip, routers_list))
+diff --git a/fwnetplan.py b/fwnetplan.py
+index 87c4afa..7e42b97 100755
+--- a/fwnetplan.py
++++ b/fwnetplan.py
+@@ -21,10 +21,13 @@
+ ################################################################################
+ 
+ import copy
++import errno
+ import glob
+ import os
+ import re
+ import shutil
++import stat
++import tempfile
+ import time
+ import yaml
+ 
+@@ -40,13 +43,121 @@ from build.config import config
+ active_router_fn_extension = config.exec_file_suffix # .e.g "run"
+ edge_ui_backup_extension = config.netplan.edge_ui_backup_extension
+ 
++
++def _dev_id_to_linux_ifname(dev_id):
++    """Resolve a Linux ifname for a PCI dev_id through sysfs.
++
++    Used when the VPP tap (vppN) does not exist yet, e.g. before tap-inject is
++    enabled. Accepts both management-style 'pci:0000:02:00.00' and kernel-style
++    '0000:02:00.0' addresses; nothing is hardcoded to a particular NIC.
++    """
++    if not dev_id:
++        return None
++
++    addr = str(dev_id).strip()
++    if addr.startswith('pci:'):
++        addr = addr[4:]
++    candidates = {addr}
++    match = re.match(r'^([0-9a-fA-F]+):([0-9a-fA-F]+):([0-9a-fA-F]+)\.0?([0-7])$', addr)
++    if match:
++        domain, bus, slot, function = match.groups()
++        candidates.add('%s:%s:%s.%s' % (domain, bus, slot, int(function)))
++        candidates.add('%s:%s:%s.0%s' % (domain, bus, slot, int(function)))
++
++    for candidate in candidates:
++        for net_path in glob.glob('/sys/bus/pci/devices/%s/net/*' % candidate):
++            ifname = os.path.basename(net_path.rstrip('/'))
++            if ifname:
++                return ifname
++    return None
++
++def _atomic_write_secure(fname, write_cb):
++    '''Writes a netplan file so it is never readable by group/others.
++
++    Netplan files may contain secrets (Wi-Fi passwords, PPPoE credentials, ...), so
++    every file the agent writes must be 0600 regardless of umask and of the mode of
++    the file that is replaced. The content is written into a private temporary file
++    (mkstemp: O_EXCL, 0600, same directory), forced to 0600, fsync-ed, and then
++    atomically moved over 'fname' with os.replace(). Consequences:
++      - a reader never sees a partial file and a failed write keeps the old file;
++      - the temporary file is removed on any error;
++      - if 'fname' is a symlink, the symlink itself is replaced by a regular 0600 file
++        and the link target is never opened, modified or chmod-ed.
++
++    :param fname:    path of the file to create or replace.
++    :param write_cb: callable that gets the opened text stream and writes the content.
++    '''
++    dirname = os.path.dirname(os.path.abspath(fname))
++    fd, tmp_name = tempfile.mkstemp(prefix='.' + os.path.basename(fname) + '.', suffix='.tmp', dir=dirname)
++    try:
++        try:
++            os.fchmod(fd, 0o600)
++            stream = os.fdopen(fd, 'w', encoding='utf-8')
++        except BaseException:
++            os.close(fd)
++            raise
++        with stream:
++            write_cb(stream)
++            stream.flush()
++            os.fsync(stream.fileno())
++        os.replace(tmp_name, fname)
++    except BaseException:
++        try:
++            os.unlink(tmp_name)
++        except OSError:
++            pass
++        raise
++    try:    # make the rename durable, best effort
++        dir_fd = os.open(dirname, os.O_RDONLY)
++        try:
++            os.fsync(dir_fd)
++        finally:
++            os.close(dir_fd)
++    except OSError:
++        pass
++
++def _dump_to_netplan_file(fname, config):
++    '''Writes config with yaml.dump() into netplan file securely (see _atomic_write_secure()).'''
++    _atomic_write_secure(fname, lambda stream: yaml.dump(config, stream))
++
++def _open_netplan_source(fname):
++    """Open only regular files, rejecting symlinks and avoiding FIFO blocks."""
++    fd = os.open(fname, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
++    try:
++        if not stat.S_ISREG(os.fstat(fd).st_mode):
++            raise OSError(errno.EINVAL, "netplan source is not a regular file", fname)
++        return os.fdopen(fd, 'rb')
++    except BaseException:
++        os.close(fd)
++        raise
++
++def _copy_netplan_stream(source, dst, buffer_size):
++    _atomic_write_secure(dst, lambda dest: shutil.copyfileobj(source, dest.buffer, buffer_size))
++
++def _move_netplan_file(src, dst):
++    """Publish a private copy of the open source before removing its old name."""
++    with _open_netplan_source(src) as source:
++        source_stat = os.fstat(source.fileno())
++        _copy_netplan_stream(source, dst, 1024*1024)
++        try:
++            current_stat = os.lstat(src)
++        except FileNotFoundError:
++            return
++        # Keep the descriptor open through cleanup so the inode cannot be reused.
++        # Leave a replacement seen here alone. Unlink never follows a symlink.
++        if os.path.samestat(source_stat, current_stat):
++            _remove_file_quiet(src)
++
++def _remove_file_quiet(fname):
++    try:
++        os.remove(fname)
++    except FileNotFoundError:
++        pass
++
+ def _copyfile(source_name, dest_name, buffer_size=1024*1024):
+-    with open(source_name, 'r') as source, open(dest_name, 'w') as dest:
+-        while True:
+-            copy_buffer = source.read(buffer_size)
+-            if not copy_buffer:
+-                break
+-            fwutils.file_write_and_flush(dest, copy_buffer)
++    """Copy a regular source and atomically publish the destination at mode 0600."""
++    with _open_netplan_source(source_name) as source:
++        _copy_netplan_stream(source, dest_name, buffer_size)
+ 
+ def backup_linux_netplan_files():
+     for values in list(fwglobals.g.NETPLAN_FILES.values()):
+@@ -65,7 +176,7 @@ def backup_linux_netplan_files():
+     # Take recovery yaml to be out of service to avoid collision with vRouter configuration
+     #
+     if os.path.exists(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE):
+-        shutil.move(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE, fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED)
++        _move_netplan_file(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE, fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED)
+ 
+ def restore_linux_netplan_files_created_by_vpp():
+     '''
+@@ -93,7 +204,7 @@ def restore_linux_netplan_files_created_by_vpp():
+     # Get recovery yaml back to service if it was suppressed
+     #
+     if os.path.exists(fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED):
+-        shutil.move(fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
++        _move_netplan_file(fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
+ 
+     if files:
+         fwutils.netplan_apply('restore_linux_netplan_files_created_by_vpp')
+@@ -193,8 +304,7 @@ def netplan_unload_assigned_ports(assigned_linux_interfaces):
+         if changed_vlans:
+             config['network']['vlans'] = vlans_updates
+         if changed_ethernets or changed_vlans:
+-            with open(fname, 'w') as file_stream:
+-                yaml.dump(config, file_stream)
++            _dump_to_netplan_file(fname, config)
+             netplan_apply = True
+ 
+     if netplan_apply:
+@@ -291,10 +401,11 @@ def load_netplan_filenames(read_from_disk=False, get_only=False):
+     fwglobals.g.db['netplan'] = netplan_db
+ 
+ def _write_to_netplan_file(fname, config, **args):
+-    with open(fname, 'w') as stream:
+-        yaml.safe_dump(config, stream, **args)
+-        stream.flush()
+-        os.fsync(stream.fileno())
++    _atomic_write_secure(fname, lambda stream: yaml.safe_dump(config, stream, **args))
++
++def write_netplan_file(fname, config, **args):
++    '''Public entry point for other modules (e.g. system checker) that write netplan files.'''
++    _write_to_netplan_file(fname, config, **args)
+ 
+ def _revert_netplan_file(fname, config, reason):
+     fwglobals.log.error(reason)
+@@ -309,11 +420,26 @@ def _add_netplan_file(fname):
+     config['network'] = {'version': 2, 'renderer': 'networkd'}
+     _write_to_netplan_file(fname, config, default_flow_style=False)
+ 
++def _redact_netplan_config(obj):
++    '''Returns copy of netplan config with values of secret-looking keys masked.'''
++    if isinstance(obj, dict):
++        return {k: ('<redacted>' if isinstance(k, str) and re.search(r'pass|psk|key|secret|token|auth', k, re.I)
++                    else _redact_netplan_config(v)) for k, v in obj.items()}
++    if isinstance(obj, list):
++        return [_redact_netplan_config(v) for v in obj]
++    return obj
++
+ def _dump_netplan_file(fname):
+     if fname:
+         try:
+             with open(fname, 'r') as f:
+-                fwglobals.log.error("NETPLAN file contents: " + f.read())
++                content = f.read()
++            try:
++                content = yaml.safe_dump(_redact_netplan_config(yaml.safe_load(content)), default_flow_style=False)
++            except Exception:
++                # Do not log the raw text (and not the parser error, which quotes it): it may hold secrets.
++                content = "<content withheld: not parseable as YAML>"
++            fwglobals.log.error("NETPLAN file contents (secrets redacted): " + content)
+         except Exception as e:
+             err_str = "_dump_netplan_file failed: file: %s, error: %s"\
+               % (fname, str(e))
+@@ -426,6 +552,36 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
+     set_name = ''
+     old_ifname = ''
+     ifname = if_name if if_name else fwutils.dev_id_to_tap(dev_id)
++    if not ifname:
++        # The tap may not exist yet (tap-inject is enabled later on 26.02).
++        # Fall back to the Linux interface bound to the same PCI device.
++        fallback_ifname = _dev_id_to_linux_ifname(dev_id)
++        if fallback_ifname:
++            fwglobals.log.warning(
++                "add_remove_netplan_interface: %s has no VPP tap, using Linux interface %s" %
++                (dev_id, fallback_ifname))
++            ifname = fallback_ifname
++    if not ifname:
++        # Ported from publishing commit 8732614 (fix(agent): skip netplan update
++        # for DPDK-bound PCI interfaces).  Narrow guard: only a PCI device that
++        # VPP knows (mapped sw_if_index) or that is assigned to VPP, and that has
++        # neither a VPP tap nor a kernel netdev, is treated as "waiting for
++        # tap-inject".  Anything else (unknown device, non-PCI, probe failure)
++        # still falls through to the "was not found" error below.
++        try:
++            dev_id_full = fwutils.dev_id_to_full(dev_id)
++            if dev_id_full and fwutils.dev_id_parse(dev_id_full)[0] == 'pci':
++                sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id_full, verbose=False)
++                if sw_if_index is not None:
++                    ifname = fwutils.vpp_sw_if_index_to_tap(sw_if_index)
++                if not ifname and (sw_if_index is not None or fwutils.is_interface_assigned_to_vpp(dev_id_full)):
++                    # A DPDK-bound PCI interface may be waiting for VPP tap-inject.
++                    fwglobals.log.warning(
++                        f"add_remove_netplan_interface: no VPP tap for {dev_id}; skipping netplan update")
++                    return (True, '')
++        except Exception as e:
++            fwglobals.log.debug(f"add_remove_netplan_interface: DPDK/VPP probe of {dev_id} failed: {str(e)}")
++            ifname = ''
+     if not ifname:
+         err_str = "add_remove_netplan_interface: %s was not found" % dev_id
+         fwglobals.log.error(err_str)
+@@ -744,8 +900,7 @@ def remove_interface(if_name):
+                     if if_name in ethernets:
+                         removed_section = copy.deepcopy(ethernets[if_name])
+                         del ethernets[if_name]
+-                        with open(fname, 'w') as file_stream:
+-                            yaml.dump(config, file_stream)
++                        _dump_to_netplan_file(fname, config)
+                         fwutils.netplan_apply('remove_interface_netplan')
+                         return (fname, removed_section)
+     return ('', '')
+@@ -759,8 +914,7 @@ def add_interface(if_name, fname, netplan_section):
+             if 'ethernets' in network:
+                 ethernets = network['ethernets']
+                 ethernets[if_name] = netplan_section
+-                with open(fname, 'w') as file_stream:
+-                    yaml.dump(config, file_stream)
++                _dump_to_netplan_file(fname, config)
+                 fwutils.netplan_apply('add_interface_netplan')
+ 
+ def create_baseline_if_not_exist(fname):
+@@ -768,8 +922,10 @@ def create_baseline_if_not_exist(fname):
+         return fname
+ 
+     fname_baseline = fname.replace('yaml', 'baseline.yaml')
+-    os.system(f'cp {fname} {fname}.{edge_ui_backup_extension}')
+-    os.system(f'mv {fname} {fname_baseline}')
++    # No shell: file names are never interpreted, copy is private (0600), move keeps 0600.
++    # Failures are raised (the former os.system() calls silently ignored them).
++    _copyfile(fname, f'{fname}.{edge_ui_backup_extension}')
++    _move_netplan_file(fname, fname_baseline)
+     return fname_baseline
+ 
+ 
+@@ -906,7 +1062,7 @@ def generate_recovery_netplan():
+     interfaces configured in the recovery yaml.
+     '''
+     # ensure no stale file in system if this function fails for any reason
+-    os.system(f'rm -f {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}')
++    _remove_file_quiet(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY)
+ 
+     # Fetch names of interfaces in kernel.
+     # If VPP does not run at the moment, we take them from Linux,
+@@ -990,8 +1146,7 @@ def generate_recovery_netplan():
+ 
+     # Finally dump configuration into flexiwan.yaml.recovery.
+     #
+-    with open(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, 'w', encoding="utf-8") as fd:
+-        yaml.dump(recovery_yaml, fd)
++    _dump_to_netplan_file(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, recovery_yaml)
+ 
+ 
+ def validate_recovery_netplan():
+@@ -1016,8 +1171,8 @@ def validate_recovery_netplan():
+ def start_recovery_netplan():
+     fwglobals.log.debug("start_recovery_netplan: replace all yaml-s with recovery one")
+     for filepath in glob.glob("/etc/netplan/*.yaml"):
+-        shutil.move(filepath, f"{filepath}{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}")
+-    shutil.copy(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
++        _move_netplan_file(filepath, f"{filepath}{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}")
++    _copyfile(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
+     fwutils.netplan_apply('start_recovery_netplan')
+ 
+ 
+@@ -1026,7 +1181,7 @@ def stop_recovery_netplan():
+     for filepath in glob.glob(f"/etc/netplan/*{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}"):
+         original = filepath.split(fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT)[0]
+         fwglobals.log.debug(f"stop_recovery_netplan: restore {filepath} into {original}")
+-        shutil.move(filepath, original)
++        _move_netplan_file(filepath, original)
+         netplan_apply_required = True
+     for filepath in glob.glob("/etc/netplan/*flexiwan*recovery*.yaml"):
+         fwglobals.log.debug(f"stop_recovery_netplan: remove {filepath}")
+diff --git a/fwtranslate_add_tunnel.py b/fwtranslate_add_tunnel.py
+index 71ae69e..dd5d2bb 100644
+--- a/fwtranslate_add_tunnel.py
++++ b/fwtranslate_add_tunnel.py
+@@ -327,7 +327,6 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
+                     'args': {
+                                 'mac_address':mac_bytes,
+                                 'is_specified': 1,
+-                                'setup_flags': (no_vppsb|vppsb_tun),
+                                 'substs': [ { 'add_param':'user_instance', 'val_by_key':bridge_cache_key} ],
+                     },
+                     'ignore_retval': False,
+@@ -843,10 +842,6 @@ def _add_vxlan_tunnel(cmd_list, cache_key, dev_id, vni, src, dst, params):
+             'src_address'          : src_addr,
+             'dst_address'          : dst_addr,
+             'vni'                  : vni,
+-            'dest_port'            : int(params.get('dstPort', vxlan_port)),
+-            'substs': [{'add_param': 'next_hop_sw_if_index', 'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg': params['dev_id']},
+-                       {'add_param': 'next_hop_ip', 'val_by_func': 'get_tunnel_gateway', 'arg': [dst, dev_id]}],
+-            'qos_id'               : params['tunnel-id'],
+             'instance'             : vni,
+             'decap_next_index'     : 1 # VXLAN_INPUT_NEXT_L2_INPUT, vpp/include/vnet/vxlan/vxlan.h
+     }
+@@ -888,12 +883,14 @@ def _add_vxlan_tunnel(cmd_list, cache_key, dev_id, vni, src, dst, params):
+     }
+     cmd_list.append(cmd)
+ 
+-def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
++def _add_ipsec_sa(cmd_list, local_sa, local_sa_id, tunnel_src, tunnel_dst):
+     """Add IPSEC sa command into the list.
+ 
+     :param cmd_list:            List of commands.
+     :param local_sa:            SA parameters.
+     :param local_sa_id:         SA identifier.
++    :param tunnel_src:          Outer IPv4 source address for the SA.
++    :param tunnel_dst:          Outer IPv4 destination address for the SA.
+ 
+     :returns: None.
+     """
+@@ -925,7 +922,7 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
+         "sha-512-256":  6
+     }
+ 
+-    # ipsec.api.json: ipsec_sad_entry_add_del (..., is_add, entry <type vl_api_ipsec_sad_entry_t>, ...)
++    # ipsec.api.json: ipsec_sad_entry_add_del_v2 (..., is_add, entry <type vl_api_ipsec_sad_entry_v2_t>, ...)
+     if not local_sa['crypto-alg'] in crypto_algs:
+         raise Exception("fwtranslate_add_tunnel: crypto-alg %s is not supported" % local_sa['crypto-alg'])
+     if not local_sa['integr-alg'] in integr_algs:
+@@ -936,6 +933,8 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
+     crypto_key  = fwutils.hex_str_to_bytes(str(local_sa['crypto-key']))  # str() is needed in Python 2
+     integr_key  = fwutils.hex_str_to_bytes(str(local_sa['integr-key']))
+ 
++    # VPP 26.02 deprecates ipsec_sad_entry_add_del (v1); build a fully specified
++    # vl_api_ipsec_sad_entry_v2_t instead of relying on vpp_papi defaults.
+     entry = {
+         'sad_id': local_sa_id,
+         'spi': local_sa['spi'],
+@@ -949,7 +948,17 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
+         'integrity_key': {
+             'data': integr_key,
+             'length': len(integr_key),
+-        }
++        },
++        # VPP 26.02 requires tunnel-mode flags and the outer tunnel addresses.
++        'flags': 0x4,  # IPSEC_API_SAD_FLAG_IS_TUNNEL
++        'tunnel_src': ipaddress.ip_address(tunnel_src.split('/')[0]),
++        'tunnel_dst': ipaddress.ip_address(tunnel_dst.split('/')[0]),
++        'tunnel_flags': 0,
++        'dscp': 0,
++        'tx_table_id': 0,
++        'salt': 0,
++        'udp_src_port': 4500,
++        'udp_dst_port': 4500,
+     }
+ 
+     cmd = {}
+@@ -957,7 +966,7 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
+     cmd['cmd']['func']   = "call_vpp_api"
+     cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
+     cmd['cmd']['params'] = {
+-                    'api':  "ipsec_sad_entry_add_del",
++                    'api':  "ipsec_sad_entry_add_del_v2",
+                     'args': { 'is_add': 1, 'entry': entry }
+     }
+     cmd['cmd']['descr']   = "add SA rule no.%d (spi=%d, crypto=%s, integrity=%s)" % (local_sa_id, local_sa['spi'], local_sa['crypto-alg'] , local_sa['integr-alg'])
+@@ -965,7 +974,7 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
+     cmd['revert']['func']   = "call_vpp_api"
+     cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
+     cmd['revert']['params'] = {
+-                    'api':  'ipsec_sad_entry_add_del',
++                    'api':  'ipsec_sad_entry_add_del_v2',
+                     'args': { 'is_add': 0, 'entry': entry }
+     }
+     cmd['revert']['descr']  = "remove SA rule no.%d (spi=%d, crypto=%s, integrity=%s)" % (local_sa_id, local_sa['spi'], local_sa['crypto-alg'] , local_sa['integr-alg'])
+@@ -1434,9 +1443,13 @@ def _add_loop_bridge_l2gre_ipsec(cmd_list, params, l2gre_tunnel_ips, bridge_cach
+     :returns: None.
+     """
+     local_sa_id = generate_sa_id()
+-    _add_ipsec_sa(cmd_list, params['ipsec']['local-sa'], local_sa_id)
++    # local-sa is the inbound SA (peer WAN -> local WAN), remote-sa is the
++    # outbound SA (local WAN -> peer WAN).
++    _add_ipsec_sa(cmd_list, params['ipsec']['local-sa'], local_sa_id,
++                  l2gre_tunnel_ips['dst'], l2gre_tunnel_ips['src'])
+     remote_sa_id = generate_sa_id()
+-    _add_ipsec_sa(cmd_list, params['ipsec']['remote-sa'], remote_sa_id)
++    _add_ipsec_sa(cmd_list, params['ipsec']['remote-sa'], remote_sa_id,
++                  l2gre_tunnel_ips['src'], l2gre_tunnel_ips['dst'])
+ 
+     _add_loopback(
+                 cmd_list,
+diff --git a/fwtranslate_start_router.py b/fwtranslate_start_router.py
+index 7f261fe..e054bd6 100644
+--- a/fwtranslate_start_router.py
++++ b/fwtranslate_start_router.py
+@@ -234,7 +234,7 @@ def start_router(params=None):
+     cmd['cmd'] = {}
+     cmd['cmd']['func']    = "exec"
+     cmd['cmd']['module']  = "fwutils"
+-    cmd['cmd']['params']  = { 'cmd': 'sudo modprobe vfio-pci  &&  (echo Y | sudo tee /sys/module/vfio/parameters/enable_unsafe_noiommu_mode)' }
++    cmd['cmd']['params']  = { 'cmd': 'sudo modprobe vfio-pci  &&  (if [ -e /sys/module/vfio/parameters/enable_unsafe_noiommu_mode ]; then echo Y | sudo tee /sys/module/vfio/parameters/enable_unsafe_noiommu_mode; fi)' }
+     cmd['cmd']['descr']   = "enable vfio-pci driver in Linux"
+     cmd_list.append(cmd)
+ 
+@@ -294,7 +294,7 @@ def start_router(params=None):
+     cmd['cmd']['object']  = "fwglobals.g.router_api.vpp_api"
+     cmd['cmd']['descr']   = "enable NAT pluging and configure it"
+     cmd['cmd']['params']  = {
+-                    'api':  "nat44_plugin_enable_disable",
++                    'api':  "nat44_ed_plugin_enable_disable",
+                     'args': {
+                         'enable':   1,
+                         'flags':    1,      # nat.h: _(0x01, IS_ENDPOINT_DEPENDENT)
+diff --git a/fwupgrade.sh b/fwupgrade.sh
+index dc267b1..3327193 100644
+--- a/fwupgrade.sh
++++ b/fwupgrade.sh
+@@ -125,7 +125,12 @@ get_curr_version() {
+     curr_ver=`echo "$ver_entry" | awk '{split($0, res, " "); print res[2]}'`
+ 
+     # check and compare version specified in ${VERSIONS_FILE} vs installed package version
+-    package_ver=$(dpkg-query -W -f='${Version}\n' flexiwan-router)
++    package_ver=$(dpkg-query -W -f='${Version}\n' flexiwan-router 2>/dev/null) || package_ver=""
++    if [ -z "$package_ver" ]; then
++        # Source-installed flexiagent has no flexiwan-router dpkg package.
++        log "get current version: flexiwan-router package not installed; skip version mismatch check"
++        return 0
++    fi
+     log "get current version: ${package_ver} package version installed"
+ 
+     if [ "$curr_ver" != "$package_ver" ]; then
+diff --git a/fwutils.py b/fwutils.py
+index 30de9e6..7c2db72 100644
+--- a/fwutils.py
++++ b/fwutils.py
+@@ -2506,9 +2506,16 @@ def vpp_startup_conf_add_dpdk_config (vpp_config_filename, devices):
+     num_workers = p.get_cpu_workers()
+     config = p.get_root_element()
+ 
++    # VPP accepts this flag directly under dpdk. Carry forward an explicit setting.
++    checksum_flag = 'no-tx-checksum-offload'
++    preserve_checksum_flag = any(
++        key == checksum_flag and not children for key, children in (config['dpdk'] or [])
++    )
+     p.remove_element(config, 'dpdk')
+     tup = p.create_element('dpdk')
+     config.append(tup)
++    if preserve_checksum_flag:
++        tup.append(p.create_element(checksum_flag))
+ 
+     if len(devices) == 0:
+         # When the list of devices in the startup.conf file is empty, the vpp attempts
+@@ -2837,32 +2844,53 @@ def vpp_cli_execute(cmds, debug = False, log_prefix=None, raise_exception_on_err
+ 
+     return (True, None)
+ 
+-def vpp_set_dhcp_detect(dev_id, remove):
+-    """Enable/disable DHCP detect feature.
++def _vpp_cli_reported_failure(out):
++    if out is None:
++        return True
++    output = out.lower()
++    return any(marker in output for marker in (
++        "unknown input", "unknown interface", "error", "failed", "ret=-",
++        "expected ", "invalid", "no such",
++    ))
+ 
+-    :param params: params:
+-                        dev_id -  Interface device bus address.
+-                        remove  - True to remove rule, False to add.
+ 
+-    :returns: (True, None) tuple on success, (False, <error string>) on failure.
++def vpp_set_dhcp_detect(dev_id, remove):
++    """Keep IPv4 enabled on a DHCP WAN before Linux receives its first lease.
++
++    VPP 26.02 no longer provides `set dhcp detect`. Without an IPv4 address,
++    its ip4-not-enabled input feature drops DHCP offers before tap-inject can
++    forward them to the Linux client. Use an interface-specific /32 in the
++    link-local range; Linux owns the actual WAN address through DHCP.
+     """
+     addr_type, _ = dev_id_parse(dev_id)
+-
+-    if  "pci" not in addr_type:
++    if "pci" not in addr_type:
+         return (False, "addr type needs to be a pci address")
+ 
+-    op = 'del' if remove else ''
+-
+     sw_if_index = dev_id_to_vpp_sw_if_index(dev_id)
++    if sw_if_index is None:
++        return (False, f"missing VPP WAN interface index for {dev_id}")
++    # VPP sw_if_index is an unsigned integer where 0 (local0) is a valid value;
++    # do not reject it as falsy. None, -1 and 0xffffffff (~0, 'invalid index')
++    # fall outside the accepted range. bool is an int subclass but not an index.
++    if isinstance(sw_if_index, bool) or not isinstance(sw_if_index, int) or \
++       not 0 <= sw_if_index < 254 * 254:
++        return (False, "invalid VPP WAN interface index")
+     int_name = vpp_sw_if_index_to_name(sw_if_index)
+-
+-    vppctl_cmd = 'set dhcp detect intfc %s %s' % (int_name, op)
+-
++    if not int_name or not isinstance(int_name, str):
++        return (False, f"invalid VPP WAN interface name for {dev_id}")
++    # Whitespace or control characters would split or alter the vppctl tokens.
++    if any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in int_name):
++        return (False, f"invalid VPP WAN interface name for {dev_id}")
++    address = "169.254.%d.%d/32" % (sw_if_index // 254 + 1,
++                                     sw_if_index % 254 + 1)
++    op = "del " if remove else ""
++    vppctl_cmd = "set interface ip address %s%s %s" % (op, int_name, address)
+     out = _vppctl_read(vppctl_cmd, wait=False)
+-    if out is None:
+-        return (False, "failed vppctl_cmd=%s" % vppctl_cmd)
+-
+-    return True
++    if _vpp_cli_reported_failure(out):
++        return (False, "failed vppctl_cmd=%s: %s" % (vppctl_cmd, out))
++    if out:
++        fwglobals.log.debug(f"vpp_set_dhcp_detect: unexpected output from {vppctl_cmd}: {out}")
++    return (True, None)
+ 
+ 
+ def tunnel_change_postprocess(remove, vpp_if_name):
+@@ -2923,6 +2951,30 @@ def tunnel_change_postprocess(remove, vpp_if_name):
+ #
+ def fix_received_message(msg):
+ 
++    def _normalize_start_router_params(request):
++        """Normalize 'params' of a 'start-router' request.
++
++        Contract:
++          - params missing or None (JSON null) -> 'params' key is dropped, which is
++            the existing representation of a parameter-less start-router.
++          - params is a dict                   -> left as is (handled by the caller).
++          - params is anything else (bool, number, string, list, ...) -> invalid,
++            ValueError is raised; fix_received_message() logs it and returns None,
++            so the request is rejected explicitly instead of being passed on or
++            failing with an accidental TypeError.
++        The received request is never modified; a normalized copy is returned.
++        """
++        if 'params' not in request:
++            return request
++        params = request['params']
++        if params is None:
++            request = copy.copy(request)
++            del request['params']
++            return request
++        if not isinstance(params, dict):
++            raise ValueError("start-router: 'params' must be an object or null, got %s" % type(params).__name__)
++        return request
++
+     def _fix_aggregation_format(msg):
+         requests = []
+ 
+@@ -2931,11 +2983,16 @@ def fix_received_message(msg):
+             return  \
+                 {
+                     'message': 'aggregated',
+-                    'params' : { 'requests': copy.deepcopy(msg) }
++                    'params' : { 'requests': [
++                        _normalize_start_router_params(r) if isinstance(r, dict) and r.get('message') == 'start-router' else r
++                        for r in copy.deepcopy(msg)] }
+                 }
+ 
+         # 'start-router' aggregation
+         # 'start-router' might include interfaces and routes. Move them into list.
++        if msg['message'] == 'start-router':
++            msg = _normalize_start_router_params(msg)
++
+         if msg['message'] == 'start-router' and 'params' in msg:
+ 
+             start_router_params = copy.deepcopy(msg['params'])  # We are going to modify params, so preserve original message
+@@ -2997,6 +3054,8 @@ def fix_received_message(msg):
+         #
+         if msg['message'] == 'aggregated':
+             requests = [copy.deepcopy(r) for r in msg['params']['requests'] if r]
++            requests = [_normalize_start_router_params(r) if isinstance(r, dict) and r.get('message') == 'start-router' else r
++                        for r in requests]
+             return \
+                 {
+                     'message': 'aggregated',
+diff --git a/fwwatchdog.py b/fwwatchdog.py
+index 91aed67..c6a6e87 100644
+--- a/fwwatchdog.py
++++ b/fwwatchdog.py
+@@ -185,6 +185,12 @@ class FwWatchdogConnection(FwObject):
+         if not connected and fwglobals.g.router_api.state_is_starting_stopping():
+             return
+ 
++        if not connected:
++            # Connection recovery can issue stop-router shortly after a
++            # successful local start. Keep the router running when management
++            # is unreachable; do not start or feed the recovery state machine.
++            return
++
+         self.reconnect_failures = 0 if connected else self.reconnect_failures + 1
+         fwglobals.g.db.put('watchdog/connection/reconnect_failures', self.reconnect_failures)
+ 
+diff --git a/tests/fw_ast_loader.py b/tests/fw_ast_loader.py
+new file mode 100644
+index 0000000..743a74f
+--- /dev/null
++++ b/tests/fw_ast_loader.py
+@@ -0,0 +1,51 @@
++"""Helpers for regression tests that execute *actual* agent source without
++importing appliance-only dependencies (VPP, netplan, DB, ...).
++
++Functions are extracted from the real source file by AST and exec'd in a
++namespace populated with test stubs.  The source directory defaults to the
++agent checkout containing this tests/ directory and can be redirected to a
++saved baseline copy with the FW_SRC_DIR environment variable, which makes the
++RED baseline independently replayable.
++"""
++import ast
++import os
++from pathlib import Path
++
++DEFAULT_SRC_DIR = Path(__file__).resolve().parents[1]
++
++
++def src_dir():
++    return Path(os.environ.get("FW_SRC_DIR", DEFAULT_SRC_DIR))
++
++
++def load_functions(filename, names, namespace):
++    """Exec top-level functions `names` from src_dir()/filename into `namespace`."""
++    path = src_dir() / filename
++    tree = ast.parse(path.read_text(), filename=str(path))
++    found = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
++    missing = [n for n in names if n not in found]
++    if missing:
++        raise AssertionError("%s: functions not found: %s" % (path, missing))
++    module = ast.Module(body=[found[n] for n in names], type_ignores=[])
++    exec(compile(module, str(path), "exec"), namespace)
++    return namespace
++
++
++def load_module_functions(filename, namespace):
++    """Exec ALL top-level functions of src_dir()/filename into `namespace`
++    (imports/constants are NOT executed; the namespace must provide them)."""
++    path = src_dir() / filename
++    tree = ast.parse(path.read_text(), filename=str(path))
++    funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
++    exec(compile(ast.Module(body=funcs, type_ignores=[]), str(path), "exec"), namespace)
++    return namespace
++
++
++def load_method(filename, class_name, method_name, namespace):
++    """Exec method `class_name.method_name` as a plain function (first arg is `self`)."""
++    path = src_dir() / filename
++    tree = ast.parse(path.read_text(), filename=str(path))
++    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
++    fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == method_name)
++    exec(compile(ast.Module(body=[fn], type_ignores=[]), str(path), "exec"), namespace)
++    return namespace[method_name]
+diff --git a/tests/test_a06_fix_received_start_router.py b/tests/test_a06_fix_received_start_router.py
+new file mode 100644
+index 0000000..08c1949
+--- /dev/null
++++ b/tests/test_a06_fix_received_start_router.py
+@@ -0,0 +1,123 @@
++"""A06: fix_received_message / start-router aggregation with params:null.
++
++Documented behaviour under test (see fwutils.fix_received_message):
++  * start-router, params missing or null  -> {'message': 'start-router'} (params key absent)
++  * start-router, params dict             -> unchanged contract (interfaces/routes aggregated)
++  * start-router, params any other type   -> invalid: error logged, returns None
++Executes the real function from fwutils.py via AST extraction.
++"""
++import copy
++import re
++import sys
++import traceback
++import unittest
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++sys.path.insert(0, __import__("os").path.dirname(__file__))
++import fw_ast_loader  # noqa: E402
++
++
++class TestFixReceivedStartRouter(unittest.TestCase):
++    def setUp(self):
++        self.log = Mock()
++        ns = {
++            "copy": copy, "re": re, "traceback": traceback,
++            "fwglobals": SimpleNamespace(log=self.log, g=SimpleNamespace(router_cfg=Mock())),
++            "decompress_params": Mock(),
++        }
++        fw_ast_loader.load_functions("fwutils.py", ["fix_received_message"], ns)
++        self.fix = ns["fix_received_message"]
++
++    # ---- null / missing -------------------------------------------------
++    def test_params_null_is_normalized_to_no_params(self):
++        original = {"message": "start-router", "params": None}
++        snapshot = copy.deepcopy(original)
++        self.assertEqual(self.fix(original), {"message": "start-router"})
++        self.assertEqual(original, snapshot)          # input not mutated
++        self.log.error.assert_not_called()
++
++    def test_params_missing_unchanged(self):
++        self.assertEqual(self.fix({"message": "start-router"}), {"message": "start-router"})
++        self.log.error.assert_not_called()
++
++    def test_extra_top_level_keys_survive_null_normalization(self):
++        out = self.fix({"message": "start-router", "params": None, "seq": 7})
++        self.assertEqual(out, {"message": "start-router", "seq": 7})
++
++    # ---- non-dict params: explicit rejection ---------------------------
++    def test_non_dict_params_rejected_explicitly(self):
++        for bad in (False, True, 0, 1, -1, 1.5, "", "interfaces", "x", [], [1], ["interfaces"], (1,)):
++            with self.subTest(params=bad):
++                self.log.reset_mock()
++                self.assertIsNone(self.fix({"message": "start-router", "params": bad}))
++                self.log.error.assert_called_once()
++                self.assertIn("start-router", self.log.error.call_args[0][0])
++
++    # ---- dict params preserved -----------------------------------------
++    def test_empty_dict_preserved(self):
++        self.assertEqual(self.fix({"message": "start-router", "params": {}}),
++                         {"message": "start-router", "params": {}})
++
++    def test_plain_dict_preserved_and_deep_copied(self):
++        original = {"message": "start-router", "params": {"vxlan_port": 4789, "x": {"y": [1]}}}
++        out = self.fix(original)
++        self.assertEqual(out, original)
++        self.assertIsNot(out["params"], original["params"])
++        self.assertIsNot(out["params"]["x"], original["params"]["x"])
++
++    def test_dict_with_interfaces_and_routes_aggregated(self):
++        original = {"message": "start-router", "params": {
++            "interfaces": [{"dev_id": "pci:1"}, {"dev_id": "pci:2"}],
++            "routes": [{"addr": "1.1.1.0/24"}],
++            "keep": 1}}
++        snapshot = copy.deepcopy(original)
++        self.assertEqual(self.fix(original), {"message": "aggregated", "params": {"requests": [
++            {"message": "add-interface", "params": {"dev_id": "pci:1"}},
++            {"message": "add-interface", "params": {"dev_id": "pci:2"}},
++            {"message": "add-route", "params": {"addr": "1.1.1.0/24"}},
++            {"message": "start-router", "params": {"keep": 1}}]}})
++        self.assertEqual(original, snapshot)
++
++    def test_dict_with_only_interfaces_gives_paramless_start_router(self):
++        out = self.fix({"message": "start-router", "params": {"interfaces": [{"dev_id": "pci:1"}]}})
++        self.assertEqual(out["params"]["requests"][-1], {"message": "start-router"})
++
++    # ---- aggregation ----------------------------------------------------
++    def test_aggregated_with_null_params_start_router_normalized(self):
++        msg = {"message": "aggregated", "params": {"requests": [
++            {"message": "add-interface", "params": {"dev_id": "pci:1"}},
++            None,
++            {"message": "start-router", "params": None}]}}
++        self.assertEqual(self.fix(msg), {"message": "aggregated", "params": {"requests": [
++            {"message": "add-interface", "params": {"dev_id": "pci:1"}},
++            {"message": "start-router"}]}})
++        self.log.error.assert_not_called()
++
++    def test_aggregated_with_valid_start_router_dict_preserved(self):
++        msg = {"message": "aggregated", "params": {"requests": [
++            {"message": "start-router", "params": {"a": 1}}]}}
++        self.assertEqual(self.fix(msg), msg)
++
++    def test_aggregated_with_invalid_start_router_params_rejected(self):
++        msg = {"message": "aggregated", "params": {"requests": [
++            {"message": "start-router", "params": "bogus"}]}}
++        self.assertIsNone(self.fix(msg))
++        self.log.error.assert_called_once()
++
++    def test_list_aggregation_with_null_start_router(self):
++        out = self.fix([{"message": "start-router", "params": None},
++                        {"message": "add-route", "params": {"addr": "a"}}])
++        self.assertEqual(out["message"], "aggregated")
++        self.assertEqual(out["params"]["requests"][0], {"message": "start-router"})
++
++    def test_other_messages_unaffected_by_null_params(self):
++        # only start-router is normalized; other messages keep prior behaviour
++        self.assertEqual(self.fix({"message": "stop-router", "params": None}),
++                         {"message": "stop-router", "params": None})
++        out = self.fix({"message": "add-interface", "params": [{"dev_id": "a"}, {"dev_id": "b"}]})
++        self.assertEqual(len(out["params"]["requests"]), 2)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_a08_netplan_dpdk_guard.py b/tests/test_a08_netplan_dpdk_guard.py
+new file mode 100644
+index 0000000..1912495
+--- /dev/null
++++ b/tests/test_a08_netplan_dpdk_guard.py
+@@ -0,0 +1,126 @@
++"""A08: add_remove_netplan_interface must skip (not fail) for a recognized
++DPDK-bound PCI interface that has no VPP tap and no kernel netdev, while
++unknown devices must still error and the kernel-sysfs fallback is preserved.
++
++Runs the real add_remove_netplan_interface from fwnetplan.py (AST extracted).
++No network, no filesystem access outside stubs.
++"""
++import sys
++import unittest
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++sys.path.insert(0, __import__("os").path.dirname(__file__))
++import fw_ast_loader  # noqa: E402
++
++
++class Reached(Exception):
++    """Raised by stub to prove execution got past the ifname resolution."""
++
++
++class Base(unittest.TestCase):
++    def build(self, tap=None, kernel=None, sw_if_index=None, vpp_tap=None,
++              assigned=False, full="pci:0000:03:00.00", vpp_raises=False):
++        log = Mock()
++        fwutils = SimpleNamespace(
++            is_vlan_interface=lambda dev_id=None: False,
++            dev_id_to_tap=Mock(return_value=tap),
++            dev_id_to_full=Mock(return_value=full),
++            dev_id_parse=lambda d: tuple(d.split(":", 1)) if d and ":" in d else ("", ""),
++            dev_id_to_vpp_sw_if_index=Mock(return_value=sw_if_index),
++            vpp_sw_if_index_to_tap=Mock(return_value=vpp_tap),
++            is_interface_assigned_to_vpp=Mock(return_value=assigned),
++        )
++        if vpp_raises:
++            fwutils.dev_id_to_vpp_sw_if_index.side_effect = RuntimeError("vpp down")
++        ns = {
++            "fwutils": fwutils,
++            "fwpppoe": SimpleNamespace(is_pppoe_interface=lambda dev_id=None: False),
++            "fwglobals": SimpleNamespace(
++                log=log,
++                g=SimpleNamespace(NETPLAN_FILES={}, NETPLAN_FILE="/nonexistent/synthetic.yaml")),
++            "get_wan_failover_metric": lambda metric, dev_id=None: metric,
++            "_dev_id_to_linux_ifname": Mock(return_value=kernel),
++            "_add_netplan_file": Mock(side_effect=Reached()),
++            "copy": __import__("copy"), "yaml": None,
++            "active_router_fn_extension": "run",
++        }
++        fw_ast_loader.load_functions("fwnetplan.py", ["add_remove_netplan_interface"], ns)
++        self.ns, self.fwutils, self.log = ns, fwutils, log
++        return ns["add_remove_netplan_interface"]
++
++    def call(self, fn, dev_id="pci:0000:03:00.00", **kw):
++        return fn(True, dev_id, "10.0.0.2/24", "10.0.0.1", 100, "no", "WAN", [], [], **kw)
++
++
++class TestDpdkNoTapGuard(Base):
++    def test_vpp_mapped_dpdk_no_tap_no_netdev_is_skipped(self):
++        fn = self.build(sw_if_index=5)
++        self.assertEqual(self.call(fn), (True, ""))
++        self.ns["_add_netplan_file"].assert_not_called()   # no netplan write
++        self.log.warning.assert_called()
++        self.log.error.assert_not_called()
++
++    def test_assigned_to_vpp_but_not_yet_mapped_is_skipped(self):
++        fn = self.build(sw_if_index=None, assigned=True)
++        self.assertEqual(self.call(fn), (True, ""))
++        self.ns["_add_netplan_file"].assert_not_called()
++
++    def test_unknown_pci_device_still_errors(self):
++        fn = self.build(sw_if_index=None, assigned=False)
++        ok, err = self.call(fn)
++        self.assertFalse(ok)
++        self.assertIn("was not found", err)
++        self.assertIn("pci:0000:03:00.00", err)
++        self.log.error.assert_called()
++
++    def test_non_pci_unknown_device_still_errors_without_vpp_probe(self):
++        fn = self.build(full="usb:1-1")
++        ok, err = self.call(fn, dev_id="usb:1-1")
++        self.assertFalse(ok)
++        self.assertIn("was not found", err)
++        self.fwutils.dev_id_to_vpp_sw_if_index.assert_not_called()
++        self.fwutils.is_interface_assigned_to_vpp.assert_not_called()
++
++    def test_unparseable_dev_id_still_errors(self):
++        fn = self.build(full=None)
++        ok, err = self.call(fn, dev_id="garbage")
++        self.assertFalse(ok)
++        self.assertIn("was not found", err)
++
++    def test_probe_exception_is_unknown_device_error_not_crash(self):
++        fn = self.build(vpp_raises=True)
++        ok, err = self.call(fn)
++        self.assertFalse(ok)
++        self.assertIn("was not found", err)
++
++    def test_mapped_device_with_vpp_tap_proceeds_with_that_tap(self):
++        fn = self.build(sw_if_index=5, vpp_tap="vpp3")
++        with self.assertRaises(Reached):       # got past ifname resolution
++            self.call(fn)
++        self.log.error.assert_not_called()
++
++
++class TestExistingBehaviourPreserved(Base):
++    def test_kernel_fallback_preserved_and_guard_not_consulted(self):
++        fn = self.build(kernel="enp3s0", sw_if_index=5)
++        with self.assertRaises(Reached):
++            self.call(fn)
++        self.fwutils.dev_id_to_vpp_sw_if_index.assert_not_called()
++
++    def test_tap_preferred_over_everything(self):
++        fn = self.build(tap="vpp1", kernel="enp3s0", sw_if_index=5)
++        with self.assertRaises(Reached):
++            self.call(fn)
++        self.ns["_dev_id_to_linux_ifname"].assert_not_called()
++        self.fwutils.dev_id_to_vpp_sw_if_index.assert_not_called()
++
++    def test_explicit_if_name_bypasses_resolution(self):
++        fn = self.build()
++        with self.assertRaises(Reached):
++            self.call(fn, if_name="given0")
++        self.fwutils.dev_id_to_tap.assert_not_called()
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_a10_watchdog_policy_characterization.py b/tests/test_a10_watchdog_policy_characterization.py
+new file mode 100644
+index 0000000..d298776
+--- /dev/null
++++ b/tests/test_a10_watchdog_policy_characterization.py
+@@ -0,0 +1,145 @@
++"""A10 (REVIEW ONLY): read-only characterization of fwwatchdog.FwWatchdogConnection.update_connection_status.
++
++NOT a regression test for a fix: fwwatchdog.py is never modified. These tests pin the policy that is
++shipped TODAY (unconditional `if not connected: return`, i.e. connection recovery is bypassed for every
++management disconnect) so a future policy change shows up as an explicit, reviewed test change.
++
++TestWithoutBypassWhatIf additionally evaluates, in memory only, what the *unmodified* upstream-style
++logic would do if that bypass block were removed (AST transform of the extracted method; nothing is
++written back).  It documents the transient-failure risk described in watchdog-review.md.
++
++Run: /usr/bin/python3 -m unittest tests.test_a10_watchdog_policy_characterization   (from agent/)
++"""
++import ast
++import sys
++import unittest
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++sys.path.insert(0, __import__("os").path.dirname(__file__))
++import fw_ast_loader  # noqa: E402
++
++
++def _is_unconditional_not_connected_return(node):
++    return (isinstance(node, ast.If)
++            and isinstance(node.test, ast.UnaryOp) and isinstance(node.test.op, ast.Not)
++            and isinstance(node.test.operand, ast.Name) and node.test.operand.id == "connected"
++            and len(node.body) == 1 and isinstance(node.body[0], ast.Return)
++            and node.body[0].value is None and not node.orelse)
++
++
++def load_update_connection_status(remove_bypass=False):
++    path = fw_ast_loader.src_dir() / "fwwatchdog.py"
++    tree = ast.parse(path.read_text(), filename=str(path))
++    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "FwWatchdogConnection")
++    fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "update_connection_status")
++    removed = [n for n in fn.body if _is_unconditional_not_connected_return(n)]
++    if remove_bypass:
++        fn.body = [n for n in fn.body if n not in removed]
++    return fn, len(removed)
++
++
++class Harness:
++    def __init__(self, remove_bypass=False, starting_stopping=False, internet=None, idle=True, failures=0):
++        fn, self.bypass_blocks_found = load_update_connection_status(remove_bypass)
++        self.time = Mock(return_value=1000.0)
++        self.db = Mock()
++        self.wan_monitor = SimpleNamespace(check_internet=Mock(return_value=internet))
++        self.netplan = SimpleNamespace(generate_recovery_netplan=Mock())
++        self.fwutils = SimpleNamespace(fwdump=Mock())
++        g = SimpleNamespace(
++            router_api=SimpleNamespace(state_is_starting_stopping=lambda: starting_stopping),
++            db=self.db, wan_monitor=self.wan_monitor)
++        ns = {"fwglobals": SimpleNamespace(g=g), "fwnetplan": self.netplan, "fwutils": self.fwutils,
++              "time": SimpleNamespace(time=self.time)}
++        exec(compile(ast.Module(body=[fn], type_ignores=[]), "fwwatchdog.py(extracted)", "exec"), ns)
++        self.recovery = SimpleNamespace(is_idle=Mock(return_value=idle), start=Mock(),
++                                        update_connection_status=Mock())
++        self.obj = SimpleNamespace(recovery=self.recovery, reconnect_failures=failures)
++        self.update = lambda connected: ns["update_connection_status"](self.obj, connected)
++
++
++class TestCurrentPolicyCharacterization(unittest.TestCase):
++    def test_exactly_one_unconditional_disconnect_bypass_exists_today(self):
++        self.assertEqual(Harness().bypass_blocks_found, 1)
++
++    def test_disconnect_while_router_starting_or_stopping_is_ignored(self):
++        h = Harness(starting_stopping=True)
++        h.update(False)
++        self.assertEqual(h.obj.reconnect_failures, 0)
++        h.db.put.assert_not_called()
++        h.recovery.start.assert_not_called()
++
++    def test_repeated_disconnects_never_count_or_start_recovery(self):
++        for internet in (None, False, True):
++            with self.subTest(wan_monitor_internet=internet):
++                h = Harness(internet=internet)
++                for _ in range(10):
++                    h.update(False)
++                self.assertEqual(h.obj.reconnect_failures, 0)       # failure counter never advances
++                h.db.put.assert_not_called()                        # nothing persisted
++                h.wan_monitor.check_internet.assert_not_called()    # WAN monitor never consulted
++                self.fwutils_not_dumped(h)
++                h.recovery.start.assert_not_called()
++
++    def fwutils_not_dumped(self, h):
++        h.fwutils.fwdump.assert_not_called()
++
++    def test_active_recovery_is_never_fed_a_failure(self):
++        h = Harness(idle=False)
++        for _ in range(10):
++            h.update(False)
++        h.recovery.update_connection_status.assert_not_called()    # IN_PROGRESS recovery can never fail/advance
++
++    def test_connected_resets_counter_persists_and_refreshes_recovery_netplan(self):
++        h = Harness(failures=7)
++        h.update(True)
++        self.assertEqual(h.obj.reconnect_failures, 0)
++        h.db.put.assert_called_once_with("watchdog/connection/reconnect_failures", 0)
++        h.netplan.generate_recovery_netplan.assert_called_once()
++        h.recovery.start.assert_not_called()
++
++    def test_connected_with_recovery_in_progress_reports_success_to_recovery(self):
++        h = Harness(idle=False)
++        h.update(True)
++        h.recovery.update_connection_status.assert_called_once_with(True)
++
++
++class TestWithoutBypassWhatIf(unittest.TestCase):
++    """HYPOTHETICAL (in-memory AST edit only): behaviour if the bypass block were deleted."""
++
++    def run_failures(self, n, **kw):
++        h = Harness(remove_bypass=True, **kw)
++        self.assertEqual(h.bypass_blocks_found, 1)
++        for _ in range(n):
++            h.update(False)
++        return h
++
++    def test_first_failure_is_forgiven(self):
++        h = self.run_failures(1, internet=None)
++        self.assertEqual(h.obj.reconnect_failures, 1)
++        h.recovery.start.assert_not_called()
++
++    def test_second_failure_with_wan_monitor_alive_does_not_recover(self):
++        # transient manager-DNS/TLS failure while WAN pings are fine -> guarded by check_internet(True)
++        h = self.run_failures(2, internet=True)
++        h.recovery.start.assert_not_called()
++
++    def test_second_failure_with_unknown_wan_state_starts_recovery(self):
++        # RISK: check_internet() returns None when no WAN routes/probes yet (e.g. right after
++        # start-router). None is falsy -> recovery starts -> _RecoverRouterConfiguration may stop-router.
++        h = self.run_failures(2, internet=None)
++        h.recovery.start.assert_called_once()
++        h.fwutils.fwdump.assert_called_once()
++
++    def test_second_failure_with_all_wans_dead_starts_recovery(self):
++        h = self.run_failures(2, internet=False)
++        h.recovery.start.assert_called_once()
++
++    def test_failures_persist_so_counter_survives_agent_restart(self):
++        h = self.run_failures(3, internet=True)
++        h.db.put.assert_called_with("watchdog/connection/reconnect_failures", 3)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_c04_netplan_writers_0600.py b/tests/test_c04_netplan_writers_0600.py
+new file mode 100644
+index 0000000..6239f34
+--- /dev/null
++++ b/tests/test_c04_netplan_writers_0600.py
+@@ -0,0 +1,523 @@
++"""C04: every runtime netplan YAML writer in the agent must produce 0600 files
++(new AND pre-existing), replace atomically, never write through a symlink,
++clean up on error and not leak secrets into logs.
++
++Writer inventory covered (fwnetplan.py unless noted):
++  _write_to_netplan_file (+ _add_netplan_file, _revert_netplan_file, and the
++  add_remove_netplan_interface/_vlan callers), _copyfile (used by
++  backup_linux_netplan_files, restore_linux_netplan_files_created_by_vpp,
++  restore_linux_netplan_files_created_by_edge_ui, start_recovery_netplan),
++  netplan_unload_assigned_ports, remove_interface, add_interface,
++  create_baseline_if_not_exist, generate_recovery_netplan,
++  start_/stop_recovery_netplan and the recovery silence/unsilence moves,
++  _dump_netplan_file (log disclosure), and
++  tools/system_checker/fwsystem_checker_common.py Checker._add_netplan_interface.
++
++Real fwnetplan.py functions are AST-extracted and run against a temporary
++directory tree; glob patterns for /etc|/lib|/run/netplan are remapped into it.
++Needs PyYAML (run with /usr/bin/python3). No network, no real /etc access.
++"""
++import copy
++import errno
++import os
++import re
++import shutil
++import stat
++import sys
++import tempfile
++import time
++import unittest
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++import yaml
++
++sys.path.insert(0, os.path.dirname(__file__))
++import fw_ast_loader  # noqa: E402
++
++UMASKS = (0o000, 0o022, 0o077, 0o777)
++
++
++def mode_of(path):
++    return stat.S_IMODE(os.lstat(path).st_mode)
++
++
++class NetplanFixture(unittest.TestCase):
++    def setUp(self):
++        self.root = tempfile.mkdtemp(prefix="fwc04_")
++        self.addCleanup(shutil.rmtree, self.root, True)
++        for d in ("etc", "lib", "run"):
++            os.makedirs(os.path.join(self.root, d))
++        self.etc = os.path.join(self.root, "etc")
++        self.old_umask = os.umask(0o022)
++        self.addCleanup(os.umask, self.old_umask)
++        self.old_cwd = os.getcwd()
++        os.chdir(self.root)                 # contain any accidental shell side effects
++        self.addCleanup(os.chdir, self.old_cwd)
++
++        remap = {"/etc/netplan": self.etc,
++                 "/lib/netplan": os.path.join(self.root, "lib"),
++                 "/run/netplan": os.path.join(self.root, "run")}
++        import glob as real_glob
++
++        def glob_stub(pattern):
++            for k, v in remap.items():
++                if pattern.startswith(k + "/"):
++                    pattern = v + pattern[len(k):]
++            return sorted(real_glob.glob(pattern))
++
++        self.log = Mock()
++        self.netplan_apply = Mock()
++        g = SimpleNamespace(
++            NETPLAN_FILES={}, db={}, DEFAULT_DNS_SERVERS=["1.1.1.1"],
++            NETPLAN_FILE=os.path.join(self.etc, "99-flexiwan.run.yaml"),
++            NETPLAN_RECOVERY_FILE_STANDBY=os.path.join(self.etc, "flexiwan.yaml.recovery"),
++            NETPLAN_RECOVERY_FILE_ACTIVE=os.path.join(self.etc, "flexiwan.recovery.yaml"),
++            NETPLAN_RECOVERY_FILE_SILENCED=os.path.join(self.etc, "flexiwan.recovery.silenced"),
++            NETPLAN_RECOVERY_BAD_FILE_EXT=".disabled_by_recovery",
++            router_api=SimpleNamespace(state_is_stopped=lambda: False))
++        self.g = g
++
++        def file_write_and_flush(f, data):
++            f.write(data); f.flush(); os.fsync(f.fileno())
++
++        route = SimpleNamespace(dev_id="pci:0000:03:00.00", dev="eth0", via="10.0.0.1", metric=100)
++        fwutils = SimpleNamespace(
++            file_write_and_flush=file_write_and_flush,
++            netplan_apply=self.netplan_apply,
++            get_linux_interfaces=lambda: {"pci:0000:03:00.00": {
++                "IPv4": "10.0.0.5", "IPv4Mask": "24", "dns_servers": ["8.8.8.8"]}},
++            is_non_dpdk_interface=lambda dev_id: False,
++            vpp_get_tap_inject_mapping_to_kernel_names=lambda: {},
++        )
++        self.ns = {
++            "os": os, "re": re, "copy": copy, "time": time, "shutil": shutil,
++            "glob": SimpleNamespace(glob=glob_stub), "yaml": yaml,
++            "tempfile": tempfile, "errno": errno, "stat": stat,
++            "fwglobals": SimpleNamespace(log=self.log, g=g),
++            "fwutils": fwutils,
++            "fwpppoe": SimpleNamespace(is_pppoe_interface=lambda dev_id=None: False),
++            "fwroutes": SimpleNamespace(FwLinuxRoutes=lambda prefix=None: SimpleNamespace(values=lambda: [route])),
++            "active_router_fn_extension": "run",
++            "edge_ui_backup_extension": "orig",
++        }
++        fw_ast_loader.load_module_functions("fwnetplan.py", self.ns)
++        self.f = SimpleNamespace(**{k: v for k, v in self.ns.items() if callable(v)})
++
++    # helpers -----------------------------------------------------------
++    def p(self, name):
++        return os.path.join(self.etc, name)
++
++    def put(self, path, text, mode=0o644):
++        with open(path, "w") as f:
++            f.write(text)
++        os.chmod(path, mode)
++        return path
++
++    def read(self, path):
++        with open(path) as f:
++            return f.read()
++
++    def assert_private_regular(self, path):
++        self.assertTrue(stat.S_ISREG(os.lstat(path).st_mode), "%s is not a regular file" % path)
++        self.assertEqual(oct(mode_of(path)), oct(0o600), path)
++
++    def listing(self, d=None):
++        return sorted(os.listdir(d or self.etc))
++
++
++CFG = {"network": {"version": 2, "ethernets": {"eth0": {"dhcp4": True}}}}
++
++
++class TestWriteToNetplanFile(NetplanFixture):
++    def test_new_file_is_0600_under_any_umask(self):
++        for um in UMASKS:
++            with self.subTest(umask=oct(um)):
++                os.umask(um)
++                path = self.p("new-%o.yaml" % um)
++                self.f._write_to_netplan_file(path, CFG)
++                self.assert_private_regular(path)
++                self.assertEqual(yaml.safe_load(self.read(path)), CFG)
++
++    def test_existing_world_readable_file_is_tightened_and_replaced(self):
++        for um in UMASKS:
++            with self.subTest(umask=oct(um)):
++                os.umask(0o022)
++                path = self.put(self.p("old-%o.yaml" % um), "network: {version: 1}\n", 0o644)
++                os.umask(um)
++                self.f._write_to_netplan_file(path, CFG)
++                self.assert_private_regular(path)
++                self.assertEqual(yaml.safe_load(self.read(path)), CFG)
++
++    def test_no_group_or_other_bits_at_any_moment_during_write(self):
++        seen = []
++        real_dump = yaml.safe_dump
++
++        def spying_dump(config, stream, **kw):
++            for name in os.listdir(self.etc):
++                seen.append((name, mode_of(os.path.join(self.etc, name))))
++            return real_dump(config, stream, **kw)
++
++        self.ns["yaml"] = SimpleNamespace(safe_dump=spying_dump, dump=yaml.dump, safe_load=yaml.safe_load)
++        self.f._write_to_netplan_file(self.p("race.yaml"), CFG)
++        self.assertTrue(seen, "target/temp file not observable during write")
++        for name, mode in seen:
++            self.assertEqual(mode & 0o077, 0, "%s exposed with mode %s during write" % (name, oct(mode)))
++
++    def test_symlink_is_not_followed_and_target_untouched(self):
++        target = self.put(os.path.join(self.root, "target.yaml"), "KEEP\n", 0o644)
++        link = self.p("link.yaml")
++        os.symlink(target, link)
++        self.f._write_to_netplan_file(link, CFG)
++        self.assertEqual(self.read(target), "KEEP\n")
++        self.assertEqual(oct(mode_of(target)), oct(0o644))
++        self.assert_private_regular(link)           # link replaced by private regular file
++        self.assertEqual(yaml.safe_load(self.read(link)), CFG)
++
++    def test_dangling_symlink_does_not_create_target(self):
++        missing = os.path.join(self.root, "missing.yaml")
++        link = self.p("dangling.yaml")
++        os.symlink(missing, link)
++        self.f._write_to_netplan_file(link, CFG)
++        self.assertFalse(os.path.exists(missing))
++        self.assert_private_regular(link)
++
++    def test_dump_failure_keeps_original_and_leaves_no_temp_files(self):
++        path = self.put(self.p("keep.yaml"), "ORIGINAL\n", 0o600)
++        before = self.listing()
++        with self.assertRaises(Exception):
++            self.f._write_to_netplan_file(path, {"network": {"bad": object()}})
++        self.assertEqual(self.read(path), "ORIGINAL\n")
++        self.assertEqual(self.listing(), before)
++
++    def test_dump_failure_for_new_file_leaves_nothing(self):
++        before = self.listing()
++        with self.assertRaises(Exception):
++            self.f._write_to_netplan_file(self.p("never.yaml"), {"x": object()})
++        self.assertEqual(self.listing(), before)
++
++    def test_replace_failure_cleans_temp_and_keeps_original(self):
++        path = self.p("dir.yaml")
++        os.mkdir(path)                              # cannot be replaced by a file
++        before = self.listing()
++        with self.assertRaises(OSError):
++            self.f._write_to_netplan_file(path, CFG)
++        self.assertEqual(self.listing(), before)
++        self.assertTrue(os.path.isdir(path))
++
++    def test_add_netplan_file_creates_private_file_and_keeps_existing(self):
++        path = self.p("added.yaml")
++        self.f._add_netplan_file(path)
++        self.assert_private_regular(path)
++        self.assertEqual(yaml.safe_load(self.read(path))["network"]["version"], 2)
++        keep = self.put(self.p("exists.yaml"), "KEEP\n")
++        self.f._add_netplan_file(keep)
++        self.assertEqual(self.read(keep), "KEEP\n")
++
++    def test_revert_netplan_file_writes_private_and_applies(self):
++        path = self.put(self.p("rev.yaml"), "BROKEN\n", 0o644)
++        self.f._revert_netplan_file(path, CFG, "boom")
++        self.assert_private_regular(path)
++        self.assertEqual(yaml.safe_load(self.read(path)), CFG)
++        self.netplan_apply.assert_called_once()
++        self.log.error.assert_called_with("boom")
++
++
++class TestCopyBackupRestore(NetplanFixture):
++    def test_backup_creates_private_backup_and_run_files(self):
++        src = self.put(self.p("01-netcfg.yaml"), yaml.safe_dump(CFG), 0o644)
++        self.g.NETPLAN_FILES["pci:0000:03:00.00"] = {"fname": src}
++        self.put(self.g.NETPLAN_RECOVERY_FILE_ACTIVE, "recovery: 1\n", 0o644)
++        self.f.backup_linux_netplan_files()
++        self.assertFalse(os.path.exists(src))
++        for name in ("01-netcfg.yaml.fw_run_orig", "01-netcfg.run.yaml"):
++            self.assert_private_regular(self.p(name))
++            self.assertEqual(yaml.safe_load(self.read(self.p(name))), CFG)
++        self.assertFalse(os.path.exists(self.g.NETPLAN_RECOVERY_FILE_ACTIVE))
++        self.assert_private_regular(self.g.NETPLAN_RECOVERY_FILE_SILENCED)
++
++    def test_backup_does_not_overwrite_existing_backup(self):
++        src = self.put(self.p("01-netcfg.yaml"), "NEW\n")
++        self.put(self.p("01-netcfg.yaml.fw_run_orig"), "OLDBACKUP\n", 0o600)
++        self.g.NETPLAN_FILES["d"] = {"fname": src}
++        self.f.backup_linux_netplan_files()
++        self.assertEqual(self.read(self.p("01-netcfg.yaml.fw_run_orig")), "OLDBACKUP\n")
++
++    def test_restore_vpp_files_private_replaces_existing_and_unsilences(self):
++        self.put(self.p("01-netcfg.run.yaml"), "RUN\n")
++        self.put(self.p("01-netcfg.yaml.fw_run_orig"), "ORIG\n", 0o644)
++        self.put(self.p("01-netcfg.yaml"), "STALE\n", 0o644)           # pre-existing output
++        self.put(self.g.NETPLAN_RECOVERY_FILE_SILENCED, "recovery: 1\n", 0o644)
++        files = self.f.restore_linux_netplan_files_created_by_vpp()
++        self.assertEqual(len(files), 1)
++        self.assert_private_regular(self.p("01-netcfg.yaml"))
++        self.assertEqual(self.read(self.p("01-netcfg.yaml")), "ORIG\n")
++        self.assertFalse(os.path.exists(self.p("01-netcfg.run.yaml")))
++        self.assertFalse(os.path.exists(self.p("01-netcfg.yaml.fw_run_orig")))
++        self.assert_private_regular(self.g.NETPLAN_RECOVERY_FILE_ACTIVE)
++        self.netplan_apply.assert_called_once()
++
++    def test_restore_vpp_does_not_write_through_symlinked_yaml(self):
++        target = self.put(os.path.join(self.root, "shared.yaml"), "SHARED\n", 0o644)
++        os.symlink(target, self.p("01-netcfg.yaml"))
++        self.put(self.p("01-netcfg.run.yaml"), "RUN\n")
++        self.put(self.p("01-netcfg.yaml.fw_run_orig"), "ORIG\n")
++        self.f.restore_linux_netplan_files_created_by_vpp()
++        self.assertEqual(self.read(target), "SHARED\n")
++        self.assertEqual(oct(mode_of(target)), oct(0o644))
++        self.assert_private_regular(self.p("01-netcfg.yaml"))
++        self.assertEqual(self.read(self.p("01-netcfg.yaml")), "ORIG\n")
++
++    def test_restore_edge_ui_files_private(self):
++        self.put(self.p("01-netcfg.baseline.yaml"), "BASE\n")
++        self.put(self.p("01-netcfg.yaml.orig"), "ORIG\n", 0o644)
++        self.put(self.p("01-netcfg.yaml"), "STALE\n", 0o664)
++        self.f.restore_linux_netplan_files_created_by_edge_ui()
++        self.assert_private_regular(self.p("01-netcfg.yaml"))
++        self.assertEqual(self.read(self.p("01-netcfg.yaml")), "ORIG\n")
++        self.assertFalse(os.path.exists(self.p("01-netcfg.baseline.yaml")))
++
++    def test_copy_failure_midway_keeps_existing_destination(self):
++        dest = self.put(self.p("dest.yaml"), "DEST\n", 0o600)
++        with self.assertRaises(OSError):
++            self.f._copyfile(self.p("does-not-exist.yaml"), dest)
++        self.assertEqual(self.read(dest), "DEST\n")
++        self.assertEqual(self.listing(), ["dest.yaml"])
++
++
++class TestSourceSafety(NetplanFixture):
++    def setUp(self):
++        super().setUp()
++        self.src = self.put(self.p("source.yaml"), "SOURCE")
++        self.dst = self.put(self.p("destination.yaml"), "DEST")
++        self.other = self.put(self.p("other.yaml"), "OTHER")
++
++    def swap_source(self):
++        os.unlink(self.src)
++        os.symlink(self.other, self.src)
++
++    def assert_other_untouched(self):
++        self.assertEqual(self.read(self.other), "OTHER")
++        self.assertEqual(mode_of(self.other), 0o644)
++
++    def test_copy_rejects_symlink_source(self):
++        self.swap_source()
++        with self.assertRaises(OSError):
++            self.f._copyfile(self.src, self.dst)
++        self.assertEqual(self.read(self.dst), "DEST")
++
++    def test_move_rejects_symlink_source(self):
++        self.swap_source()
++        with self.assertRaises(OSError):
++            self.f._move_netplan_file(self.src, self.dst)
++        self.assertEqual(self.read(self.dst), "DEST")
++
++    def test_copy_rejects_source_swapped_at_open(self):
++        real_open = os.open
++        builtin_open = open
++
++        def swap_then_open(path, *args, **kwargs):
++            if path == self.src:
++                self.swap_source()
++            return (real_open if isinstance(args[0], int) else builtin_open)(path, *args, **kwargs)
++
++        with patch.object(os, "open", side_effect=swap_then_open), \
++                patch.dict(self.ns, {"open": swap_then_open}):
++            with self.assertRaises(OSError):
++                self.f._copyfile(self.src, self.dst)
++        self.assertEqual(self.read(self.dst), "DEST")
++
++    def test_move_never_chmods_target_of_swapped_source(self):
++        def swap_then_chmod(path, mode):
++            self.swap_source()
++            real_chmod(path, mode)
++
++        real_chmod = os.chmod
++        with patch.object(os, "chmod", side_effect=swap_then_chmod):
++            self.f._move_netplan_file(self.src, self.dst)
++        self.assert_other_untouched()
++        self.assert_private_regular(self.dst)
++
++    def test_move_publishes_opened_inode_even_when_source_and_destination_are_swapped(self):
++        real_replace = os.replace
++
++        def swap_then_replace(path, destination):
++            self.assertEqual(destination, self.dst)
++            self.swap_source()
++            os.unlink(self.dst)
++            os.symlink(self.other, self.dst)
++            real_replace(path, destination)
++
++        with patch.object(os, "replace", side_effect=swap_then_replace):
++            self.f._move_netplan_file(self.src, self.dst)
++        self.assert_private_regular(self.dst)
++        self.assertEqual(self.read(self.dst), "SOURCE")
++        self.assertTrue(os.path.islink(self.src))
++        self.assert_other_untouched()
++
++    def test_copy_rejects_directory_source_without_replacing_destination(self):
++        directory = self.p("directory.yaml")
++        os.mkdir(directory)
++        with self.assertRaises(OSError):
++            self.f._copyfile(directory, self.dst)
++        self.assertEqual(self.read(self.dst), "DEST")
++
++
++class TestInPlaceEditors(NetplanFixture):
++    def test_unload_assigned_ports_rewrites_private(self):
++        cfg = {"network": {"version": 2, "ethernets": {"eth0": {"dhcp4": True}, "eth1": {"dhcp4": True}}}}
++        changed = self.put(self.p("01.yaml"), yaml.dump(cfg), 0o644)
++        untouched = self.put(self.p("02.yaml"), yaml.dump({"network": {"ethernets": {"eth9": {}}}}), 0o644)
++        self.f.netplan_unload_assigned_ports(["eth0"])
++        self.assert_private_regular(changed)
++        self.assertEqual(list(yaml.safe_load(self.read(changed))["network"]["ethernets"]), ["eth1"])
++        self.assertEqual(oct(mode_of(untouched)), oct(0o644))       # not written -> not touched
++        self.netplan_apply.assert_called_once()
++
++    def test_unload_assigned_ports_symlink_target_untouched(self):
++        target = self.put(os.path.join(self.root, "t.yaml"),
++                          yaml.dump({"network": {"ethernets": {"eth0": {}}}}), 0o644)
++        orig = self.read(target)
++        os.symlink(target, self.p("01.yaml"))
++        self.f.netplan_unload_assigned_ports(["eth0"])
++        self.assertEqual(self.read(target), orig)
++        self.assert_private_regular(self.p("01.yaml"))
++
++    def test_remove_interface_private(self):
++        path = self.put(self.p("01.yaml"), yaml.dump(
++            {"network": {"ethernets": {"ppp0": {"a": 1}, "eth1": {}}}}), 0o644)
++        fname, section = self.f.remove_interface("ppp0")
++        self.assertEqual((fname, section), (path, {"a": 1}))
++        self.assert_private_regular(path)
++        self.assertEqual(list(yaml.safe_load(self.read(path))["network"]["ethernets"]), ["eth1"])
++
++    def test_add_interface_private(self):
++        path = self.put(self.p("01.yaml"), yaml.dump({"network": {"ethernets": {}}}), 0o664)
++        self.f.add_interface("ppp0", path, {"a": 1})
++        self.assert_private_regular(path)
++        self.assertEqual(yaml.safe_load(self.read(path))["network"]["ethernets"], {"ppp0": {"a": 1}})
++
++    def test_add_interface_dump_failure_keeps_file(self):
++        path = self.put(self.p("01.yaml"), yaml.dump({"network": {"ethernets": {}}}), 0o600)
++        before = self.read(path)
++        with self.assertRaises(Exception):
++            self.f.add_interface("ppp0", path, {"bad": (x for x in ())})   # generators cannot be dumped
++        self.assertEqual(self.read(path), before)
++        self.assertEqual(self.listing(), ["01.yaml"])
++
++
++class TestBaselineAndRecovery(NetplanFixture):
++    def test_create_baseline_private_copy_and_move(self):
++        src = self.put(self.p("01-netcfg.yaml"), "SRC\n", 0o644)
++        out = self.f.create_baseline_if_not_exist(src)
++        self.assertEqual(out, self.p("01-netcfg.baseline.yaml"))
++        self.assertFalse(os.path.exists(src))
++        self.assert_private_regular(out)
++        self.assert_private_regular(self.p("01-netcfg.yaml.orig"))
++        self.assertEqual(self.read(out), "SRC\n")
++        self.assertEqual(self.read(self.p("01-netcfg.yaml.orig")), "SRC\n")
++
++    def test_create_baseline_is_noop_for_baseline_name(self):
++        path = self.put(self.p("01.baseline.yaml"), "B\n", 0o644)
++        self.assertEqual(self.f.create_baseline_if_not_exist(path), path)
++        self.assertEqual(self.listing(), ["01.baseline.yaml"])
++
++    def test_create_baseline_filename_is_not_shell_interpreted(self):
++        src = self.put(self.p("a b;touch PWNED;.yaml"), "SRC\n", 0o644)
++        out = self.f.create_baseline_if_not_exist(src)
++        self.assertFalse(os.path.exists(os.path.join(self.root, "PWNED")), "shell injection")
++        self.assertTrue(os.path.exists(out), out)
++        self.assert_private_regular(out)
++
++    def test_generate_recovery_netplan_private_new_and_stale(self):
++        self.put(self.p("01.yaml"), yaml.dump({"network": {"ethernets": {"eth1": {"dhcp4": True}}}}))
++        for um in (0o022, 0o000):
++            with self.subTest(umask=oct(um)):
++                os.umask(um)
++                self.g.db["dev_id_to_kernel_name"] = {"pci:0000:03:00.00": "eth0"}
++                self.put(self.g.NETPLAN_RECOVERY_FILE_STANDBY, "STALE\n", 0o644)
++                self.f.generate_recovery_netplan()
++                self.assert_private_regular(self.g.NETPLAN_RECOVERY_FILE_STANDBY)
++                data = yaml.safe_load(self.read(self.g.NETPLAN_RECOVERY_FILE_STANDBY))
++                self.assertIn("eth0", data["network"]["ethernets"])
++                self.assertIn("eth1", data["network"]["ethernets"])
++                os.remove(self.g.NETPLAN_RECOVERY_FILE_STANDBY)
++                self.f.generate_recovery_netplan()          # also when file is absent
++                self.assert_private_regular(self.g.NETPLAN_RECOVERY_FILE_STANDBY)
++                os.remove(self.g.NETPLAN_RECOVERY_FILE_STANDBY)
++
++    def test_start_and_stop_recovery_netplan_keep_files_private(self):
++        orig = self.put(self.p("01-netcfg.yaml"), "ORIG\n", 0o644)
++        self.put(self.g.NETPLAN_RECOVERY_FILE_STANDBY, "RECOVERY\n", 0o644)
++        self.f.start_recovery_netplan()
++        disabled = orig + ".disabled_by_recovery"
++        self.assertFalse(os.path.exists(orig))
++        self.assert_private_regular(disabled)
++        self.assert_private_regular(self.g.NETPLAN_RECOVERY_FILE_ACTIVE)
++        self.assertEqual(self.read(self.g.NETPLAN_RECOVERY_FILE_ACTIVE), "RECOVERY\n")
++        self.f.stop_recovery_netplan()
++        self.assert_private_regular(orig)
++        self.assertEqual(self.read(orig), "ORIG\n")
++        self.assertFalse(os.path.exists(self.g.NETPLAN_RECOVERY_FILE_ACTIVE))
++        self.assertFalse(os.path.exists(disabled))
++
++
++class TestNoSecretDisclosure(NetplanFixture):
++    SECRET = "hunter2-TOP-SECRET"
++
++    def logged(self):
++        return " ".join(str(c) for c in self.log.method_calls)
++
++    def test_dump_netplan_file_does_not_log_secrets(self):
++        path = self.put(self.p("wifi.yaml"), yaml.dump({"network": {"wifis": {"wlan0": {
++            "dhcp4": True,
++            "access-points": {"corp": {"password": self.SECRET}}}}}}), 0o600)
++        self.f._dump_netplan_file(path)
++        text = self.logged()
++        self.assertNotIn(self.SECRET, text)
++        self.assertIn("wlan0", text)                 # still useful for debugging
++
++    def test_dump_netplan_file_withholds_unparseable_content(self):
++        path = self.put(self.p("bad.yaml"), "password: %s\n  : [unbalanced\n" % self.SECRET, 0o600)
++        self.f._dump_netplan_file(path)
++        self.assertNotIn(self.SECRET, self.logged())
++        self.assertTrue(self.log.error.called)
++
++    def test_dump_netplan_file_missing_file_does_not_raise(self):
++        self.f._dump_netplan_file(self.p("nope.yaml"))
++        self.assertTrue(self.log.error.called)
++
++    def test_write_error_message_does_not_embed_content(self):
++        path = self.p("x.yaml")
++        with self.assertRaises(Exception) as cm:
++            self.f._write_to_netplan_file(path, {"password": self.SECRET, "bad": object()})
++        self.assertNotIn(self.SECRET, str(cm.exception))
++
++
++class TestSystemCheckerWriter(NetplanFixture):
++    def test_checker_add_netplan_interface_writes_private(self):
++        ns = {"yaml": yaml, "fwnetplan": self.f, "os": os}
++        method = fw_ast_loader.load_method(
++            "tools/system_checker/fwsystem_checker_common.py", "Checker", "_add_netplan_interface", ns)
++        cfg = {"network": {"ethernets": {"eth0": {"dhcp4": True}}}}
++        path = self.put(self.p("01.yaml"), yaml.safe_dump(cfg), 0o644)
++        method(SimpleNamespace(log=Mock()), path, "eth0", 77)
++        self.assert_private_regular(path)
++        section = yaml.safe_load(self.read(path))["network"]["ethernets"]["eth0"]
++        self.assertEqual(section["dhcp4-overrides"], {"route-metric": 77})
++
++    def test_checker_writer_does_not_follow_symlink(self):
++        ns = {"yaml": yaml, "fwnetplan": self.f, "os": os}
++        method = fw_ast_loader.load_method(
++            "tools/system_checker/fwsystem_checker_common.py", "Checker", "_add_netplan_interface", ns)
++        target = self.put(os.path.join(self.root, "t.yaml"),
++                          yaml.safe_dump({"network": {"ethernets": {"eth0": {"dhcp4": True}}}}), 0o644)
++        before = self.read(target)
++        os.symlink(target, self.p("01.yaml"))
++        method(SimpleNamespace(log=Mock()), self.p("01.yaml"), "eth0", 5)
++        self.assertEqual(self.read(target), before)
++        self.assert_private_regular(self.p("01.yaml"))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_vpp_dpdk_checksum_flag_retention.py b/tests/test_vpp_dpdk_checksum_flag_retention.py
+new file mode 100644
+index 0000000..987b9ec
+--- /dev/null
++++ b/tests/test_vpp_dpdk_checksum_flag_retention.py
+@@ -0,0 +1,93 @@
++"""Exercise DPDK regeneration with the agent's real startup.conf parser."""
++
++import re
++import tempfile
++import unittest
++from pathlib import Path
++from types import SimpleNamespace
++
++from fw_ast_loader import load_functions
++from tools.common.fw_vpp_startupconf import FwStartupConf
++
++
++FLAG = "no-tx-checksum-offload"
++PCI = "pci:0000:02:00.01"
++USB = "usb:1-2:1.0"
++
++
++class DpdkChecksumFlagRetentionTests(unittest.TestCase):
++    def setUp(self):
++        directory = tempfile.TemporaryDirectory()
++        self.addCleanup(directory.cleanup)
++        self.path = Path(directory.name) / "startup.conf"
++        namespace = load_functions(
++            "fwutils.py",
++            ["vpp_startup_conf_add_dpdk_config", "dev_id_to_short",
++             "dev_id_parse", "dev_id_add_type", "generate_linux_interface_short_name"],
++            {
++                "FwStartupConf": FwStartupConf,
++                "re": re,
++                "fwqos": SimpleNamespace(has_qos_policy=lambda *_: False),
++                "fwpppoe": SimpleNamespace(is_pppoe_interface=lambda **_: False),
++                "is_loopback_interface": lambda **_: False,
++                "dev_id_is_vmxnet3": lambda _: False,
++                "dev_id_to_linux_if": lambda _: "eth_usb",
++            },
++        )
++        self.regenerate = namespace["vpp_startup_conf_add_dpdk_config"]
++
++    def rebuild(self, devices):
++        self.assertEqual(self.regenerate(str(self.path), devices), (True, None))
++        return FwStartupConf(self.path).get_root_element()["dpdk"]
++
++    def test_global_flag_and_pci_device(self):
++        self.path.write_text(f"unix {{ nodaemon }}\ndpdk {{\n  {FLAG}\n  dev 0000:03:00.0\n}}\n")
++        self.assertEqual(self.rebuild([PCI]), [[FLAG, []], ["dev 0000:02:00.1", []]])
++        self.assertEqual(FwStartupConf(self.path).get_root_element()["unix"], [["nodaemon", []]])
++
++    def test_global_flag_and_usb_tap(self):
++        self.path.write_text(f"dpdk {{ {FLAG} }}\n")
++        self.assertEqual(self.rebuild([USB]), [
++            [FLAG, []],
++            ["vdev net_tap0,iface=tap_eth_usb", [["num-rx-queues 1 num-tx-queues 1", []]]],
++        ])
++
++    def test_empty_devices_retains_flag_before_early_return(self):
++        self.path.write_text(f"dpdk {{ {FLAG} }}\n")
++        self.assertEqual(self.rebuild([]), [[FLAG, []], ["no-pci", []]])
++
++    def test_missing_dpdk_stanza_does_not_add_flag(self):
++        self.path.write_text("unix { nodaemon }\n")
++        self.assertEqual(self.rebuild([]), [["no-pci", []]])
++
++    def test_existing_stanza_without_active_flag_keeps_current_policy(self):
++        self.path.write_text(f"dpdk {{\n  # {FLAG}\n  no-multi-seg\n}}\n")
++        self.assertEqual(self.rebuild([PCI]), [["dev 0000:02:00.1", []]])
++
++    def test_nested_flags_are_not_promoted(self):
++        self.path.write_text(
++            f"dpdk {{\n  dev default {{ {FLAG} }}\n"
++            f"  dev 0000:02:00.1 {{ no-multi-seg }}\n"
++            f"  vdev net_tap9,iface=tap9 {{ {FLAG} }}\n}}\n"
++        )
++        self.assertEqual(self.rebuild([PCI]), [["dev 0000:02:00.1", []]])
++
++    def test_invalid_checksum_directives_are_not_promoted(self):
++        for directive in (f"{FLAG}-extra", f"{FLAG} on", f"{FLAG} {{}}",
++                          f"{FLAG} {{ on }}"):
++            with self.subTest(directive=directive):
++                self.path.write_text(f"dpdk {{\n  {directive}\n}}\n")
++                self.assertEqual(self.rebuild([]), [["no-pci", []]])
++
++    def test_repeated_generation_is_idempotent(self):
++        self.path.write_text(f"dpdk {{\n  {FLAG}\n  {FLAG}\n}}\n")
++        first = self.rebuild([PCI, USB])
++        self.assertEqual(first[FLAG], [])
++        self.assertEqual(sum(key == FLAG for key, _ in first), 1)
++        contents = self.path.read_text()
++        self.assertEqual(self.rebuild([PCI, USB]), first)
++        self.assertEqual(self.path.read_text(), contents)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_vpp_set_dhcp_detect.py b/tests/test_vpp_set_dhcp_detect.py
+new file mode 100644
+index 0000000..1a50dcb
+--- /dev/null
++++ b/tests/test_vpp_set_dhcp_detect.py
+@@ -0,0 +1,218 @@
++import importlib.util
++from pathlib import Path
++import sys
++from types import ModuleType
++import unittest
++from unittest.mock import Mock, patch
++
++
++def load_fwutils():
++    stub_names = """
++        psutil yaml fw_os_utils fwglobals fwlte fwnetplan fwpppoe fwqos
++        fwfirewall fwtranslate_add_switch fwwifi fwsystem_checker_common dpdk-devbind
++    """.split()
++    stubs = {name: ModuleType(name) for name in stub_names}
++    stubs["fwglobals"].log = Mock()
++    imported_names = {
++        "netaddr": "IPAddress IPNetwork",
++        "fw_traffic_identification": "FwTrafficIdentifications",
++        "fwapplications_api": "call_applications_hook",
++        "fwapplications_cfg": "FwApplicationsCfg",
++        "fwcfg_request_handler": "FwCfgMultiOpsWithRevert",
++        "fwdhcp_server": "FwDhcpServer restore_config_safe",
++        "fw_fqdn_resolver": "FwFqdnResolver",
++        "fwfrr": "FwFrr",
++        "fwikev2": "FwIKEv2",
++        "fwjobs": "FwJobs",
++        "fwmultilink": "FwMultilink",
++        "fwpolicies": "FwPolicies",
++        "fwrouter_cfg": "FwRouterCfg",
++        "fwroutes": "FwLinuxRoutes",
++        "fwsystem_cfg": "FwSystemCfg",
++        "fwwan_monitor": "get_wan_failover_metric",
++        "tools.common.fw_vpp_startupconf": "FwStartupConf",
++    }
++    for module_name, names in imported_names.items():
++        module = ModuleType(module_name)
++        for name in names.split():
++            setattr(module, name, Mock())
++        stubs[module_name] = module
++
++    source = Path(__file__).resolve().parents[1] / "fwutils.py"
++    spec = importlib.util.spec_from_file_location("fwutils", source)
++    module = importlib.util.module_from_spec(spec)
++    stubs["fwutils"] = module
++    with patch.dict(sys.modules, stubs), patch.object(sys, "path", sys.path.copy()):
++        spec.loader.exec_module(module)
++    return module
++
++
++class TestVppSetDhcpDetect(unittest.TestCase):
++    dev_id = "pci:synthetic"
++    add_command = "set interface ip address test-wan 169.254.2.2/32"
++
++    @classmethod
++    def setUpClass(cls):
++        cls.fwutils = load_fwutils()
++
++    def setUp(self):
++        self.index = Mock(return_value=255)
++        self.name = Mock(return_value="test-wan")
++        self.cli = Mock(return_value="")
++        self.enterContext(patch.multiple(
++            self.fwutils,
++            dev_id_to_vpp_sw_if_index=self.index,
++            vpp_sw_if_index_to_name=self.name,
++            _vppctl_read=self.cli,
++        ))
++        self.fwutils.fwglobals.log.reset_mock()
++
++    def test_missing_index(self):
++        self.index.return_value = None
++        success, error = self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False)
++        self.assertFalse(success)
++        self.assertIn(self.dev_id, error)
++        self.name.assert_not_called()
++        self.cli.assert_not_called()
++
++    def test_out_of_range_index(self):
++        for index in (-1, 0xffffffff, 254 * 254):
++            with self.subTest(index=index):
++                self.index.return_value = index
++                self.assertEqual(
++                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False),
++                    (False, "invalid VPP WAN interface index"),
++                )
++        self.name.assert_not_called()
++        self.cli.assert_not_called()
++
++    def test_malformed_index_types(self):
++        for index in (True, False, "1", "", 1.0, b"1", [1], (1,), {}, object()):
++            with self.subTest(index=index):
++                self.index.return_value = index
++                self.assertEqual(
++                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False),
++                    (False, "invalid VPP WAN interface index"),
++                )
++        self.name.assert_not_called()
++        self.cli.assert_not_called()
++
++    def test_index_zero_add_and_remove(self):
++        # VPP sw_if_index 0 (local0) is a valid unsigned index, not "missing".
++        self.index.return_value = 0
++        for remove, op in ((False, ""), (True, "del ")):
++            with self.subTest(remove=remove):
++                self.cli.reset_mock()
++                self.assertEqual(
++                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=remove),
++                    (True, None),
++                )
++                self.name.assert_called_with(0)
++                self.cli.assert_called_once_with(
++                    "set interface ip address %stest-wan 169.254.1.1/32" % op,
++                    wait=False,
++                )
++
++    def test_index_upper_bound(self):
++        self.index.return_value = 254 * 254 - 1
++        self.assertEqual(
++            self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False), (True, None)
++        )
++        self.cli.assert_called_once_with(
++            "set interface ip address test-wan 169.254.254.254/32", wait=False
++        )
++
++    def test_missing_or_invalid_name(self):
++        for name in (None, "", 123, b"test-wan", ["test-wan"]):
++            with self.subTest(name=name):
++                self.name.return_value = name
++                success, error = self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False)
++                self.assertFalse(success)
++                self.assertIn(self.dev_id, error)
++        self.cli.assert_not_called()
++
++    def test_whitespace_or_control_names(self):
++        for name in (
++            " ", "test wan", " test-wan", "test-wan ", "test\twan", "test-wan\n",
++            "test\rwan", "test\x00wan", "test\x0bwan", "test\x0cwan",
++            "test\x1bwan", "test\x7fwan", "test\x85wan", "test\u00a0wan",
++            "test\u2028wan",
++        ):
++            for remove in (False, True):
++                with self.subTest(name=name, remove=remove):
++                    self.name.return_value = name
++                    success, error = self.fwutils.vpp_set_dhcp_detect(
++                        self.dev_id, remove=remove
++                    )
++                    self.assertFalse(success)
++                    self.assertIn(self.dev_id, error)
++        self.cli.assert_not_called()
++
++    def test_non_alphanumeric_names_allowed(self):
++        # Only tokenization-altering characters are rejected, not punctuation.
++        for name in ("GigabitEthernet0/8/0", "tap_1.2-3", "loop0", "vxlan_tunnel:1"):
++            with self.subTest(name=name):
++                self.cli.reset_mock()
++                self.name.return_value = name
++                self.assertEqual(
++                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False),
++                    (True, None),
++                )
++                self.cli.assert_called_once_with(
++                    "set interface ip address %s 169.254.2.2/32" % name, wait=False
++                )
++
++    def test_cli_failures(self):
++        for remove in (False, True):
++            for output in (
++                None, "unknown input", "unknown interface test-wan",
++                "expected IP4/IP6 address/length", "ERROR", "Failed", "ret=-1",
++                "Invalid address", "No Such interface",
++            ):
++                with self.subTest(output=output, remove=remove):
++                    self.cli.return_value = output
++                    success, error = self.fwutils.vpp_set_dhcp_detect(
++                        self.dev_id, remove=remove
++                    )
++                    self.assertFalse(success)
++                    self.assertIn(str(output), error)
++                    self.assertIn("failed vppctl_cmd=", error)
++                    self.fwutils.fwglobals.log.debug.assert_not_called()
++
++    def test_empty_output_success_add_and_remove(self):
++        for remove in (False, True):
++            with self.subTest(remove=remove):
++                self.cli.return_value = ""
++                self.assertEqual(
++                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=remove),
++                    (True, None),
++                )
++        self.fwutils.fwglobals.log.debug.assert_not_called()
++
++    def test_empty_output(self):
++        self.assertEqual(
++            self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False), (True, None)
++        )
++        self.cli.assert_called_once_with(self.add_command, wait=False)
++        self.fwutils.fwglobals.log.debug.assert_not_called()
++
++    def test_unexpected_output(self):
++        self.cli.return_value = "VPP diagnostic"
++        self.assertEqual(
++            self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False), (True, None)
++        )
++        debug = self.fwutils.fwglobals.log.debug
++        debug.assert_called_once()
++        self.assertIn(self.cli.return_value, debug.call_args.args[0])
++
++    def test_remove(self):
++        self.assertEqual(
++            self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=True), (True, None)
++        )
++        self.cli.assert_called_once_with(
++            "set interface ip address del test-wan 169.254.2.2/32", wait=False
++        )
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/system_checker/fwsystem_checker_common.py b/tools/system_checker/fwsystem_checker_common.py
+index d795569..879773e 100644
+--- a/tools/system_checker/fwsystem_checker_common.py
++++ b/tools/system_checker/fwsystem_checker_common.py
+@@ -437,8 +437,8 @@ class Checker:
+                                           'metric': metric}]
+                     del section['gateway4']
+ 
+-        with open(fname, 'w') as stream:
+-            yaml.safe_dump(config, stream)
++        # Netplan files may hold secrets: write atomically as 0600, never through a symlink.
++        fwnetplan.write_netplan_file(fname, config)
+ 
+     def _fix_duplicate_metric(self, primary_gw):
+         metric, metrics = self._get_duplicate_metric()
