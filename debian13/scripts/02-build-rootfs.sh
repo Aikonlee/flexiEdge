@@ -434,6 +434,22 @@ systemctl --root="$ROOTFS" is-enabled --quiet flexiwan-router.service
 
 rm -f "$ROOTFS/usr/sbin/policy-rc.d"
 
+install -D -o root -g root -m 0755 \
+  "$ROOT_DIR/scripts/flexiwan-readonly-diagnostics" \
+  "$ROOTFS/usr/local/sbin/flexiwan-readonly-diagnostics"
+install -o root -g root -m 0440 /dev/stdin \
+  "$ROOTFS/etc/sudoers.d/flexiwan-readonly-diagnostics" <<'DIAGNOSTICS_SUDOERS_EOF'
+admin flexiwan-router = (root) NOPASSWD: NOSETENV: /usr/local/sbin/flexiwan-readonly-diagnostics interface, /usr/local/sbin/flexiwan-readonly-diagnostics gre, /usr/local/sbin/flexiwan-readonly-diagnostics vxlan, /usr/local/sbin/flexiwan-readonly-diagnostics ospf
+DIAGNOSTICS_SUDOERS_EOF
+chroot "$ROOTFS" /usr/sbin/visudo -cf /etc/sudoers.d/flexiwan-readonly-diagnostics
+admin_groups=$(chroot "$ROOTFS" /usr/bin/id -nG admin)
+case " $admin_groups " in
+  *" vpp "*|*" frr "*|*" frrvty "*)
+    echo '[02-build-rootfs] ERROR: admin belongs to a VPP or FRR control group.' >&2
+    exit 1
+    ;;
+esac
+
 # Apply capabilities after all installers have run, while paths resolve inside the rootfs.
 # ping needs raw ICMP for admin and fping uses interface binding and record-route.
 chroot "$ROOTFS" /bin/bash -euo pipefail <<'CHROOT_PROBES_EOF'

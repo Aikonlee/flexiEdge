@@ -1,0 +1,31 @@
+#!/bin/bash -p
+set -eu
+
+if [[ $# -ne 1 ]]; then
+  printf 'Usage: flexiwan-readonly-diagnostics {interface|gre|vxlan|ospf}\n' >&2
+  exit 2
+fi
+
+case "$1" in
+  interface) command=(/usr/bin/vppctl -s /run/vpp/cli.sock show interface) ;;
+  gre) command=(/usr/bin/vppctl -s /run/vpp/cli.sock show gre tunnel) ;;
+  vxlan) command=(/usr/bin/vppctl -s /run/vpp/cli.sock show vxlan tunnel) ;;
+  ospf) command=(/usr/bin/vtysh -c 'show ip ospf neighbor') ;;
+  *)
+    printf 'Unknown diagnostic ID.\n' >&2
+    exit 2
+    ;;
+esac
+
+socket=/run/vpp/cli.sock
+if [[ $1 == ospf ]]; then
+  socket=/run/frr/ospfd.vty
+fi
+if [[ ! -f ${command[0]} || ! -x ${command[0]} || ! -S $socket ]]; then
+  printf 'Diagnostic CLI or socket unavailable.\n' >&2
+  exit 1
+fi
+
+cd /
+exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C TERM=dumb \
+  "${command[@]}" </dev/null
