@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "gate": 1,
+  "status": "DEVELOPMENT-ONLY",
+  "release_type": "component",
+  "package": {
+    "name": "flexiwan-agent",
+    "debian_version": "6.6.7-1",
+    "architecture": "amd64",
+    "sha256": "583d0d001371a80de4067b416b97160a976d4a826b12ca1c41c0ea7736eb095e"
+  },
+  "apt_provenance": {
+    "repository": "https://deb.opensource-opennetworking.org/current",
+    "suite": "trixie",
+    "component": "main",
+    "signing_key_fingerprint": "9C855899E18B3020823AFDF1B0664CC7C45B00BD",
+    "verification_chain": ["signed InRelease", "InRelease-authenticated Packages index", "exact package SHA-256"],
+    "package_filename": "pool/main/f/flexiwan-agent/583d0d001371a80de4067b416b97160a976d4a826b12ca1c41c0ea7736eb095e/flexiwan-agent_amd64.deb",
+    "json_detached_signature": false
+  },
+  "deployment": {
+    "automatic_dispatch_authorized": false,
+    "eligibility": "tested_canaries_only",
+    "fresh_per_device_approval_required": true,
+    "whole_device_target": null,
+    "write_whole_device_version_or_about": false
+  },
+  "hardware_evidence": {
+    "scope": "short_smoke_only",
+    "canaries": [
+      {"name": "X-1", "uuid": "48142760-71F5-43EB-878B-7580B306E74A", "observed_whole_device_version": "6.6.2", "short_smoke": "PASS"},
+      {"name": "X-2", "uuid": "52F5EDBE-E6D5-4AE0-AE9D-B294205A483A", "observed_whole_device_version": "6.6.2", "short_smoke": "PASS"},
+      {"name": "X-3", "uuid": "65E0F9EA-A570-4E3D-AB97-A1CAF1909123", "observed_whole_device_version": "6.6.3", "short_smoke": "PASS"}
+    ],
+    "prior_tunnel_outage": "recovered_spontaneously",
+    "long_soak_accepted": false
+  },
+  "pending": {
+    "rollback_rehearsal": "pending",
+    "device_side_signature_verification": "pending",
+    "device_side_runtime_installation": "pending"
+  }
+}
