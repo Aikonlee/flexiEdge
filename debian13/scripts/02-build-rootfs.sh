@@ -1,4 +1,133 @@
 #!/usr/bin/env bash
+
+normalize_source_ownership() {
+  python3 -I - "$1" <<'SOURCE_OWNERSHIP_PY'
+import os
+import stat
+import sys
+from collections import deque
+from contextlib import ExitStack
+
+
+def mount_id(fd):
+    # Mount IDs also distinguish bind mounts on the same filesystem.
+    with open(f"/proc/self/fdinfo/{fd}") as info:
+        for line in info:
+            if line.startswith("mnt_id:"):
+                return int(line.split()[1])
+    raise OSError("cannot determine mount ID")
+
+
+def check_mount(fd, path, expected_mount):
+    if mount_id(fd) != expected_mount:
+        raise OSError(f"unexpected mount boundary at {path!r}")
+
+
+def walk(fd, path, expected_mount, normalize, relative=(), links=None):
+    check_mount(fd, path, expected_mount)
+    metadata = os.fstat(fd)
+    mode = metadata.st_mode
+    if stat.S_ISLNK(mode):
+        if links is not None:
+            # Linux readlinkat with an empty path reads the pinned symlink.
+            links[relative] = os.readlink("", dir_fd=fd)
+        return
+    directory = stat.S_ISDIR(mode)
+    if not (directory or stat.S_ISREG(mode)):
+        raise OSError(f"unsupported file type at {path!r}")
+
+    # The proc path refers to the opened inode even if its name is replaced.
+    inode = f"/proc/self/fd/{fd}"
+    if normalize:
+        if (metadata.st_uid, metadata.st_gid) != (0, 0):
+            os.chown(inode, 0, 0)
+        # Keep any set-ID bits the ownership change cleared from being restored.
+        current_mode = stat.S_IMODE(os.fstat(fd).st_mode)
+        if current_mode & 0o022:
+            os.chmod(inode, current_mode & ~0o022)
+    elif (metadata.st_uid, metadata.st_gid) != (0, 0) or mode & 0o022:
+        raise OSError(f"unsafe ownership or permissions at {path!r}")
+
+    if directory:
+        with os.scandir(inode) as entries:
+            for entry in entries:
+                child = os.open(entry.name, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
+                try:
+                    walk(child, f"{path}/{entry.name}", expected_mount, normalize,
+                         relative + (entry.name,), links)
+                finally:
+                    os.close(child)
+
+
+def validate_links(links):
+    # Check each literal target before expanding any links in its path.
+    for source, target in links.items():
+        if target.startswith("/"):
+            raise OSError(f"absolute symlink target at {'/'.join(source)!r}: {target!r}")
+        depth = len(source) - 1
+        for part in target.split("/"):
+            if part == "..":
+                depth -= 1
+                if depth < 0:
+                    raise OSError(f"symlink target escapes source tree at {'/'.join(source)!r}: {target!r}")
+            elif part not in ("", "."):
+                depth += 1
+
+    # Resolve against symlinks observed in the verified tree. Keep checking
+    # components after missing entries so dangling paths cannot hide an escape.
+    for source, target in links.items():
+        path = list(source[:-1])
+        pending = deque(target.split("/"))
+        expansions = 1
+        while pending:
+            part = pending.popleft()
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not path:
+                    raise OSError(f"symlink chain escapes source tree at {'/'.join(source)!r}: {target!r}")
+                path.pop()
+                continue
+            path.append(part)
+            nested = links.get(tuple(path))
+            if nested is not None:
+                expansions += 1
+                # Linux permits at most 40 symlink traversals in one lookup.
+                if expansions > 40:
+                    raise OSError(f"too many symlink expansions at {'/'.join(source)!r}: {target!r}")
+                path.pop()
+                pending.extendleft(reversed(nested.split("/")))
+
+
+def main(rootfs):
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        fd = os.open(rootfs, flags)
+        stack.callback(os.close, fd)
+        expected_mount = mount_id(fd)
+        path = rootfs
+        for name in ("opt", "flexiwan", "src"):
+            path = os.path.join(path, name)
+            fd = os.open(name, flags, dir_fd=fd)
+            stack.callback(os.close, fd)
+            check_mount(fd, path, expected_mount)
+        walk(fd, path, expected_mount, normalize=True)
+        links = {}
+        walk(fd, path, expected_mount, normalize=False, links=links)
+        validate_links(links)
+
+
+try:
+    main(sys.argv[1])
+except (OSError, RecursionError, ValueError) as error:
+    sys.exit(f"[02-build-rootfs] ERROR: source ownership normalization failed: {error}")
+SOURCE_OWNERSHIP_PY
+}
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+  return 0
+fi
+
 set -euo pipefail
 
 if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
@@ -517,6 +646,9 @@ cleanup_mounts
 # Clear the resolver copy made by the package installer during the build.
 rm -f "$ROOTFS/run/systemd/resolve/stub-resolv.conf" "$ROOTFS/etc/.resolv.conf.systemd-resolved.bak"
 ln -sfn /run/systemd/resolve/stub-resolv.conf "$ROOTFS/etc/resolv.conf"
+
+echo "[02-build-rootfs] Normalizing staged flexiWAN source ownership and permissions..."
+normalize_source_ownership "$ROOTFS" || exit 1
 
 echo "[02-build-rootfs] Packing $OUT_SQUASHFS..."
 rm -f "$OUT_SQUASHFS"
