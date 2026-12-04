@@ -110,6 +110,14 @@ systemctl enable systemd-networkd
 systemctl enable systemd-resolved
 systemctl enable serial-getty@ttyS0.service
 
+install -D -o root -g root -m 0644 /dev/stdin \
+  /etc/systemd/timesyncd.conf.d/flexiedge-cloudflare.conf <<'TIMESYNCD_CONF'
+[Time]
+NTP=time.cloudflare.com
+FallbackNTP=
+TIMESYNCD_CONF
+systemctl --root=/ enable systemd-timesyncd.service
+
 # DHCP server: flexiagent drives Kea (fwdhcp_server.py: systemctl start/stop/restart
 # kea-dhcp4-server, config /etc/kea/kea-dhcp4.conf, validated with 'kea-dhcp4 -t').
 # The unit must NOT run by default: the agent starts/stops/restarts it itself, and no other
@@ -431,6 +439,25 @@ vpp_state=$(systemctl --root="$ROOTFS" is-enabled vpp.service || true)
 kea_state=$(systemctl --root="$ROOTFS" is-enabled kea-dhcp4-server.service || true)
 [[ "$kea_state" == disabled ]] || { echo "Unexpected Kea DHCP unit state: $kea_state" >&2; exit 1; }
 systemctl --root="$ROOTFS" is-enabled --quiet flexiwan-router.service
+
+chroot "$ROOTFS" /bin/bash -euo pipefail <<'CHROOT_TIMESYNCD_EOF'
+drop_in=/etc/systemd/timesyncd.conf.d/flexiedge-cloudflare.conf
+if ! package_status=$(dpkg-query -W -f='${Status}' systemd-timesyncd) ||
+   ! timesyncd_state=$(systemctl --root=/ is-enabled systemd-timesyncd.service) ||
+   [[ "$package_status" != 'install ok installed' ||
+      ! -s /usr/lib/systemd/system/systemd-timesyncd.service ||
+      ! -f "$drop_in" || $(stat -c '%u:%g:%a' "$drop_in") != 0:0:644 ||
+      "$timesyncd_state" != enabled ]] ||
+   ! cmp -s "$drop_in" - <<'EXPECTED_TIMESYNCD_CONF'
+[Time]
+NTP=time.cloudflare.com
+FallbackNTP=
+EXPECTED_TIMESYNCD_CONF
+then
+  echo '[02-build-rootfs] ERROR: Expected installed and enabled systemd-timesyncd with the Cloudflare drop-in.' >&2
+  exit 1
+fi
+CHROOT_TIMESYNCD_EOF
 
 rm -f "$ROOTFS/usr/sbin/policy-rc.d"
 

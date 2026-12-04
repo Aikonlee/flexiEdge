@@ -4,6 +4,7 @@ grub-efi-amd64
 efibootmgr
 systemd-sysv
 systemd-resolved
+systemd-timesyncd
 dbus
 sudo
 openssh-server
