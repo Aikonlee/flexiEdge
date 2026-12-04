@@ -82,11 +82,6 @@ apt-get -o Acquire::Languages=none update
 # shellcheck disable=SC2086
 apt-get install -y --no-install-recommends $PACKAGES
 
-# WAN monitoring binds probes to an interface and uses record-route.
-fping_bin=$(command -v fping)
-setcap cap_net_raw=ep "$fping_bin"
-[[ "$(getcap "$fping_bin")" == "$fping_bin cap_net_raw=ep" ]]
-
 # Right-click in a serial terminal must paste, not start Visual mode.
 # defaults.vim sets mouse=a after vimrc.local unless this skip is set.
 mkdir -p /etc/vim /etc/skel /root
@@ -438,6 +433,41 @@ kea_state=$(systemctl --root="$ROOTFS" is-enabled kea-dhcp4-server.service || tr
 systemctl --root="$ROOTFS" is-enabled --quiet flexiwan-router.service
 
 rm -f "$ROOTFS/usr/sbin/policy-rc.d"
+
+# Apply capabilities after all installers have run, while paths resolve inside the rootfs.
+# ping needs raw ICMP for admin and fping uses interface binding and record-route.
+chroot "$ROOTFS" /bin/bash -euo pipefail <<'CHROOT_PROBES_EOF'
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+configure_probe() {
+  local probe=$1 package=$2 path binary package_paths package_path mode caps
+  path=$(command -v "$probe") || return 1
+  [[ "$path" == /* ]] || return 1
+  binary=$(realpath -e -- "$path") || return 1
+  [[ -f "$binary" ]] || return 1
+  package_paths=$(dpkg-query -L "$package") || return 1
+  while IFS= read -r package_path; do
+    if [[ ! -L "$package_path" && "$package_path" -ef "$binary" ]]; then
+      mode=$(stat -c '%a' -- "$binary") || return 1
+      [[ "$mode" == 755 ]] || return 1
+      setcap cap_net_raw=ep "$binary" || return 1
+      caps=$(getcap "$binary") || return 1
+      [[ "$caps" == "$binary cap_net_raw=ep" ]] || return 1
+      return 0
+    fi
+  done <<< "$package_paths"
+  return 1
+}
+
+for spec in ping:iputils-ping fping:fping; do
+  probe=${spec%%:*}
+  package=${spec#*:}
+  if ! configure_probe "$probe" "$package"; then
+    echo "[02-build-rootfs] ERROR: Expected packaged $probe with mode 0755 and cap_net_raw=ep." >&2
+    exit 1
+  fi
+done
+CHROOT_PROBES_EOF
 
 cleanup_mounts
 
