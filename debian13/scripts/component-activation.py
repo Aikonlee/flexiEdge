@@ -3,7 +3,9 @@
 
 Use a private, unmounted fixture with pre-existing live parent directories and
 no concurrent tree writers. The caller supplies a trusted external attestation.
-An interrupted transaction with an incomplete marker requires inspection.
+Use recover to restore the baseline of a journaled transaction after interruption.
+Incomplete preparation and legacy markers require inspection. Journal hashes
+check consistency within the private fixture and are unkeyed.
 """
 
 import argparse
@@ -29,6 +31,7 @@ PIN = "583d0d001371a80de4067b416b97160a976d4a826b12ca1c41c0ea7736eb095e"
 LIVE = "opt/flexiwan/src/flexiagent"
 SLOT = f"usr/lib/{PACKAGE}-{VERSION}"
 STATE = ".gate3-component"
+PENDING = ".pending"
 LIMIT = 64 * 1024 * 1024
 IDENTITY = {"Package": PACKAGE, "Version": VERSION, "Architecture": ARCH}
 
@@ -65,7 +68,7 @@ def payload():
             (line.split() for line in ast.literal_eval(assignment.value).strip().splitlines())}
 
 
-def read_file(path, device=None):
+def read_file(path, device=None, *, durable=False):
     info = path.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
             and (device is None or info.st_dev == device), f"unsafe file: {path}")
@@ -78,6 +81,8 @@ def read_file(path, device=None):
             require(not os.listxattr(fd), f"extended attributes unsupported: {path}")
         data = stream.read(LIMIT + 1)
         require(len(data) <= LIMIT, f"oversized file: {path}")
+        if durable:
+            os.fsync(fd)
         return data, current
 
 
@@ -202,14 +207,17 @@ def flush_directory(path):
         os.close(fd)
 
 
-def replace(path, data, mode=0o600, baseline=None):
-    fd, temporary = tempfile.mkstemp(prefix=".gate3-", dir=path.parent)
+def replace(path, data, mode=0o600, baseline=None, *, state=None):
+    if state is None:
+        fd, temporary = tempfile.mkstemp(prefix=".gate3-", dir=path.parent)
+    else:
+        temporary = state / PENDING
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
-        # A directory default ACL can attach xattrs to the new inode; the
-        # transaction later rejects xattrs, so clear them before verification.
-        for attribute in os.listxattr(fd):
-            os.removexattr(fd, attribute)
         with os.fdopen(fd, "wb") as stream:
+            # A directory default ACL can attach xattrs to the new inode.
+            for attribute in os.listxattr(fd):
+                os.removexattr(fd, attribute)
             stream.write(data)
             stream.flush()
             if baseline is not None:
@@ -222,6 +230,8 @@ def replace(path, data, mode=0o600, baseline=None):
             os.fsync(fd)
         os.replace(temporary, path)
         flush_directory(path.parent)
+        if state is not None and state != path.parent:
+            flush_directory(state)
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -238,18 +248,18 @@ def live_paths(root, device, allowlist):
     return paths
 
 
-def current_file(path, device):
+def current_file(path, device, *, durable=False):
     try:
-        return read_file(path, device)
+        return read_file(path, device, durable=durable)
     except FileNotFoundError:
         return None
 
 
-def snapshot(paths, device, aggregate_limit=LIMIT):
+def snapshot(paths, device, aggregate_limit=LIMIT, *, durable=False):
     baseline = {}
     total = 0
     for name, path in paths.items():
-        entry = current_file(path, device)
+        entry = current_file(path, device, durable=durable)
         if entry is not None:
             data, info = entry
             total += len(data)
@@ -257,6 +267,14 @@ def snapshot(paths, device, aggregate_limit=LIMIT):
                     "oversized live snapshot")
             baseline[name] = (data, metadata(data, info))
     return baseline
+
+
+def flush_live_directories(root, paths):
+    directories = {parent for path in paths.values() for parent in path.parents
+                   if parent == root or root in parent.parents}
+    for directory in sorted(directories, key=lambda path: len(path.parts), reverse=True):
+        flush_directory(directory)
+    flush_directory(root.parent)
 
 
 def current_snapshot(paths, device):
@@ -268,8 +286,9 @@ def current_snapshot(paths, device):
 
 
 def marker(state, phase, digest, expected_sha):
-    replace(state / "marker.json", encode({"phase": phase, "inventory_sha256": digest,
-                                           "package_sha256": expected_sha}))
+    status = {"phase": phase, "inventory_sha256": digest, "package_sha256": expected_sha}
+    status["marker_sha256"] = sha(encode(status))
+    replace(state / "marker.json", encode(status), state=state)
 
 
 def prepare(state, candidate, baseline, expected_sha):
@@ -285,9 +304,7 @@ def prepare(state, candidate, baseline, expected_sha):
         inventory[name] = {"stage_sha256": sha(data), "baseline": previous}
     raw = encode(inventory)
     replace(state / "inventory.json", raw)
-    digest = sha(raw)
-    marker(state, "applying", digest, expected_sha)
-    return digest
+    marker(state, "applying", sha(raw), expected_sha)
 
 
 def read_state_file(path, device):
@@ -297,13 +314,15 @@ def read_state_file(path, device):
     return data
 
 
-def load_state(state, device, allowlist, expected_sha, phases):
+def load_state(state, device, allowlist, expected_sha, phases, *, permit_pending=False):
     safe_directory(state, device, private=True)
     status = decode(read_state_file(state / "marker.json", device))
     require(isinstance(status, dict)
-            and set(status) == {"phase", "inventory_sha256", "package_sha256"}
+            and set(status) == {"phase", "inventory_sha256", "package_sha256", "marker_sha256"}
             and status["phase"] in phases and status["package_sha256"] == expected_sha,
             "incomplete or invalid transaction marker")
+    checksum = status.pop("marker_sha256")
+    require(checksum == sha(encode(status)), "transaction marker SHA256 mismatch")
     raw = read_state_file(state / "inventory.json", device)
     digest = sha(raw)
     require(digest == status["inventory_sha256"], "inventory SHA256 mismatch")
@@ -328,13 +347,22 @@ def load_state(state, device, allowlist, expected_sha, phases):
                     and set(previous) == {"sha256", "mode", "uid", "gid", "atime", "mtime"}
                     and all(type(previous[key]) is int for key in previous if key != "sha256")
                     and 0 <= previous["mode"] <= 0o7777
-                    and previous["uid"] >= 0 and previous["gid"] >= 0, "invalid backup metadata")
+                    and all(0 <= previous[key] < 2**32 - 1 for key in ("uid", "gid"))
+                    and all(-2**63 <= previous[key] < 2**63 for key in ("atime", "mtime")),
+                    "invalid backup metadata")
             backup_name = f"backup-{index}"
             expected.add(backup_name)
             original = read_state_file(state / backup_name, device)
             require(sha(original) == previous["sha256"], f"backup SHA256 mismatch: {name}")
             backups[name] = (original, previous)
-    require(set(os.listdir(state)) == expected, "unexpected transaction state entries")
+    entries = set(os.listdir(state))
+    if permit_pending and PENDING in entries:
+        info = (state / PENDING).lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                and info.st_dev == device,
+                "unsafe pending transaction file")
+        entries.remove(PENDING)
+    require(entries == expected, "unexpected transaction state entries")
     return status["phase"], digest, staged, backups
 
 
@@ -346,25 +374,63 @@ def verify_active(paths, device, allowlist, staged):
 
 
 def verify_baseline(paths, device, backups):
-    actual = snapshot(paths, device)
+    actual = current_snapshot(paths, device)
     require(actual == backups, "rollback baseline verification failed")
 
 
-def restore(paths, device, backups):
+def restore(paths, device, backups, *, state=None, checkpoint=None):
     # Validate every destination before writing any of them.
     live = current_snapshot(paths, device)
     for name, path in paths.items():
         if name in backups:
             original, previous = backups[name]
-            if live.get(name) != backups[name]:
-                replace(path, original, previous["mode"], previous)
+            if live.get(name) == backups[name]:
+                continue
+            replace(path, original, previous["mode"], previous, state=state)
         elif name in live:
             path.unlink()
             flush_directory(path.parent)
+        else:
+            continue
+        if checkpoint is not None:
+            checkpoint("restored", name)
     verify_baseline(paths, device, backups)
 
 
-def activate(root, deb, attestation, *, expected_sha=PIN, after_replace=None):
+def finish_restore(root, state, paths, device, allowlist, expected_sha, phases, checkpoint):
+    phase, digest, staged, backups = load_state(
+        state, device, allowlist, expected_sha, phases, permit_pending=True)
+    if phase == "rolled-back":
+        verify_baseline(paths, device, backups)
+    elif phase == "active":
+        verify_active(paths, device, allowlist, staged)
+    else:
+        live = current_snapshot(paths, device)
+        for name in paths:
+            entry = live.get(name)
+            require(entry == backups.get(name) or
+                    (entry is not None and entry[0] == staged[name]
+                     and entry[1]["mode"] == allowlist[name]),
+                    f"live file matches neither baseline nor staged payload: {name}")
+    # The scratch inode is never evidence and its contents are never installed
+    # by recovery. Remove it only after journal and live preflight.
+    (state / PENDING).unlink(missing_ok=True)
+    flush_directory(state)
+    if phase == "rolled-back":
+        return "already rolled back"
+    marker(state, "restoring", digest, expected_sha)
+    if checkpoint is not None:
+        checkpoint("restoring", None)
+    restore(paths, device, backups, state=state, checkpoint=checkpoint)
+    # An earlier process may have died after rename or unlink, before fsync.
+    flush_live_directories(root, paths)
+    marker(state, "rolled-back", digest, expected_sha)
+    if checkpoint is not None:
+        checkpoint("rolled-back", None)
+    return "rolled back"
+
+
+def activate(root, deb, attestation, *, expected_sha=PIN, after_replace=None, checkpoint=None):
     with disposable_root(root) as device:
         # Supply local artifacts as sibling regular files in the private work directory.
         require(deb.parent == root.parent and
@@ -384,44 +450,44 @@ def activate(root, deb, attestation, *, expected_sha=PIN, after_replace=None):
             verify_baseline(paths, device, backups)
             marker(state, "applying", digest, expected_sha)
         else:
-            baseline = snapshot(paths, device)
-            digest = prepare(state, candidate, baseline, expected_sha)
+            baseline = snapshot(paths, device, durable=True)
+            flush_live_directories(root, paths)
+            prepare(state, candidate, baseline, expected_sha)
         try:
-            _, _, staged, _ = load_state(state, device, allowlist, expected_sha, {"applying"})
+            if checkpoint is not None:
+                checkpoint("applying", None)
+            _, digest, staged, _ = load_state(state, device, allowlist, expected_sha, {"applying"})
             for name, path in paths.items():
-                replace(path, staged[name], allowlist[name])
+                replace(path, staged[name], allowlist[name], state=state)
                 if after_replace is not None:
                     after_replace(name)
             verify_active(paths, device, allowlist, staged)
             marker(state, "active", digest, expected_sha)
         except (Exception, KeyboardInterrupt) as error:
             try:
-                _, _, _, backups = load_state(
-                    state, device, allowlist, expected_sha, {"applying", "active"})
-                marker(state, "restoring", digest, expected_sha)
-                restore(paths, device, backups)
-                marker(state, "rolled-back", digest, expected_sha)
+                finish_restore(root, state, paths, device, allowlist, expected_sha,
+                               {"applying", "active"}, None)
             except (Exception, KeyboardInterrupt) as recovery_error:
                 raise ValueError(f"activation failed ({error}); rollback failed: {recovery_error}") from recovery_error
             raise ValueError(f"activation failed; baseline restored: {error}") from error
         return "activated"
 
 
-def rollback(root, *, expected_sha=PIN):
+def rollback(root, *, expected_sha=PIN, checkpoint=None):
+    return recover_transaction(root, expected_sha, {"active", "rolled-back"}, checkpoint)
+
+
+def recover(root, *, expected_sha=PIN, checkpoint=None):
+    return recover_transaction(root, expected_sha,
+                               {"applying", "restoring", "active", "rolled-back"}, checkpoint)
+
+
+def recover_transaction(root, expected_sha, phases, checkpoint):
     with disposable_root(root) as device:
         allowlist = payload()
         paths = live_paths(root, device, allowlist)
-        state = root / STATE
-        phase, digest, staged, backups = load_state(
-            state, device, allowlist, expected_sha, {"active", "rolled-back"})
-        if phase == "rolled-back":
-            verify_baseline(paths, device, backups)
-            return "already rolled back"
-        verify_active(paths, device, allowlist, staged)
-        marker(state, "restoring", digest, expected_sha)
-        restore(paths, device, backups)
-        marker(state, "rolled-back", digest, expected_sha)
-        return "rolled back"
+        return finish_restore(root, root / STATE, paths, device, allowlist,
+                              expected_sha, phases, checkpoint)
 
 
 def main():
@@ -435,12 +501,15 @@ def main():
                             help="trusted external JSON with signature_verified=true, "
                                  "sha256, package, version and architecture")
     actions.add_parser("rollback")
+    actions.add_parser("recover")
     args = parser.parse_args()
     try:
         if args.action == "activate":
             print(activate(args.root, args.deb, args.attestation))
-        else:
+        elif args.action == "rollback":
             print(rollback(args.root))
+        else:
+            print(recover(args.root))
         return 0
     except (OSError, ValueError, lzma.LZMAError, tarfile.TarError) as error:
         print(f"FAIL-CLOSED: {error}", file=sys.stderr)

@@ -13,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name("component-activation.py")
@@ -99,6 +100,35 @@ class ActivationTest(unittest.TestCase):
 
     def rollback(self):
         return gate["rollback"](self.root, expected_sha=self.digest)
+
+    def recover(self, **kwargs):
+        return gate["recover"](self.root, expected_sha=self.digest, **kwargs)
+
+    def crash(self, operation):
+        pid = os.fork()
+        if pid == 0:
+            try:
+                operation()
+            finally:
+                os._exit(1)
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 73)
+
+    def crash_on_rename(self, operation, target, *, after=False):
+        def run():
+            original = os.replace
+
+            def replace(source, destination):
+                if Path(destination) != target:
+                    return original(source, destination)
+                if after:
+                    original(source, destination)
+                os._exit(73)
+
+            os.replace = replace
+            operation()
+
+        self.crash(run)
 
     def assert_baseline(self):
         info = self.old.stat()
@@ -212,24 +242,17 @@ class ActivationTest(unittest.TestCase):
             self.rollback()
         self.assertEqual(self.old.read_bytes(), self.new_bytes(self.first))
 
-    def test_rollback_preflight_ignores_aggregate_cap(self):
+    def test_rollback_completes_with_baseline_over_aggregate_cap(self):
         names = list(self.allowlist)[:2]
         blocker = b"y" * 40
         first, second = (self.live / name for name in names)
         first.write_bytes(blocker)
         second.write_bytes(blocker)
-        originals = {name: gate["read_file"](self.live / name) for name in names}
-        backups = {name: (data, gate["metadata"](data, info))
-                   for name, (data, info) in originals.items()}
-        first.write_bytes(b"changed")
-        second.write_bytes(b"changed")
-        previous_limit = gate["LIMIT"]
-        gate["LIMIT"] = 64
-        try:
-            gate["restore"]({name: self.live / name for name in names}, self.root.stat().st_dev,
-                            backups)
-        finally:
-            gate["LIMIT"] = previous_limit
+        self.assertEqual(self.activate(), "activated")
+        # The aggregate limit is captured as a default when snapshot is defined.
+        with patch.object(gate["snapshot"], "__defaults__", (64,)):
+            self.assertEqual(self.rollback(), "rolled back")
+            self.assertEqual(self.recover(), "already rolled back")
         for name in names:
             self.assertEqual(gate["read_file"](self.live / name)[0], blocker)
 
@@ -262,6 +285,123 @@ class ActivationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "incomplete or invalid"):
                 operation()
         self.assert_baseline()
+
+    def test_crash_before_first_marker_refuses_without_live_changes(self):
+        self.crash_on_rename(self.activate, self.state / "marker.json")
+        with self.assertRaises(FileNotFoundError):
+            self.recover()
+        self.assert_baseline()
+
+    def test_crash_after_applying_checkpoint_recovers_without_package(self):
+        self.crash(lambda: self.activate(checkpoint=lambda phase, name: os._exit(73)))
+        self.deb.unlink()
+        self.report.unlink()
+        self.assertEqual(self.recover(), "rolled back")
+        self.assertEqual(self.recover(), "already rolled back")
+        self.assert_baseline()
+
+    def test_crash_before_second_live_rename_discards_pending_inode(self):
+        second = self.live / list(self.allowlist)[1]
+        self.crash_on_rename(self.activate, second)
+        self.assertTrue((self.state / gate["PENDING"]).exists())
+        self.assertEqual(gate["read_file"](self.old)[0], self.new_bytes(self.first))
+        self.assertEqual(self.recover(), "rolled back")
+        self.assertFalse((self.state / gate["PENDING"]).exists())
+        self.assert_baseline()
+
+    def test_crash_after_live_rename_before_directory_sync(self):
+        self.crash_on_rename(self.activate, self.old, after=True)
+        self.assertEqual(self.recover(), "rolled back")
+        self.assert_baseline()
+
+    def test_crash_before_active_marker_rename_keeps_applying_checkpoint(self):
+        def run():
+            original = os.replace
+            marker = self.state / "marker.json"
+
+            def replace(source, destination):
+                if Path(destination) == marker and marker.exists():
+                    os._exit(73)
+                return original(source, destination)
+
+            os.replace = replace
+            self.activate()
+
+        self.crash(run)
+        self.assertEqual(gate["decode"]((self.state / "marker.json").read_bytes())["phase"],
+                         "applying")
+        self.assertEqual(gate["decode"]((self.state / gate["PENDING"]).read_bytes())["phase"],
+                         "active")
+        self.assertEqual(self.recover(), "rolled back")
+        self.assert_baseline()
+
+    def test_interrupted_restore_and_terminal_checkpoint_are_idempotent(self):
+        self.activate()
+        self.crash_on_rename(self.rollback, self.old)
+        self.assertTrue((self.state / gate["PENDING"]).exists())
+
+        def stop_at(phase):
+            def checkpoint(current, name):
+                if current == phase:
+                    os._exit(73)
+            self.crash(lambda: self.recover(checkpoint=checkpoint))
+
+        stop_at("restored")
+        self.assertEqual(gate["read_file"](self.old)[0], b"old bytes")
+        stop_at("rolled-back")
+        self.assertEqual(self.recover(), "already rolled back")
+        self.assert_baseline()
+        self.assertEqual(self.activate(), "activated")
+        self.assertEqual(self.recover(), "rolled back")
+        self.assert_baseline()
+
+    def test_recover_rejects_tampered_backup_marker_and_inventory(self):
+        self.crash(lambda: self.activate(after_replace=lambda name: os._exit(73)))
+        for filename, edit, message in (
+            ("backup-0", lambda data: b"tampered", "backup SHA256"),
+            ("marker.json", lambda data: data.replace(b"applying", b"restoring"),
+             "marker SHA256"),
+            ("inventory.json", lambda data: data + b" ", "inventory SHA256"),
+        ):
+            with self.subTest(filename=filename):
+                path = self.state / filename
+                original = path.read_bytes()
+                path.write_bytes(edit(original))
+                with self.assertRaisesRegex(ValueError, message):
+                    self.recover()
+                self.assertEqual(gate["read_file"](self.old)[0], self.new_bytes(self.first))
+                path.write_bytes(original)
+        self.assertEqual(self.recover(), "rolled back")
+        self.assert_baseline()
+
+    def test_recover_rejects_traversal_even_with_matching_hashes(self):
+        self.crash(lambda: self.activate(after_replace=lambda name: os._exit(73)))
+        path = self.state / "inventory.json"
+        inventory = gate["decode"](path.read_bytes())
+        inventory["../outside"] = inventory.pop(self.first)
+        raw = gate["encode"](inventory)
+        path.write_bytes(raw)
+        gate["marker"](self.state, "applying", gate["sha"](raw), self.digest)
+        with self.assertRaisesRegex(ValueError, "inventory paths"):
+            self.recover()
+        self.assertEqual(gate["read_file"](self.old)[0], self.new_bytes(self.first))
+
+    def test_recover_rejects_symlinks_and_unexplained_live_bytes(self):
+        self.crash(lambda: self.activate(after_replace=lambda name: os._exit(73)))
+        outside = self.work / "outside"
+        outside.write_bytes(b"outside")
+        second = self.live / list(self.allowlist)[1]
+        for path in (second, self.state / gate["PENDING"]):
+            with self.subTest(path=path):
+                path.symlink_to(outside)
+                with self.assertRaisesRegex(ValueError, "unsafe"):
+                    self.recover()
+                path.unlink()
+        second.write_bytes(b"unexplained")
+        with self.assertRaisesRegex(ValueError, "matches neither"):
+            self.recover()
+        self.assertEqual(outside.read_bytes(), b"outside")
+        self.assertEqual(gate["read_file"](self.old)[0], self.new_bytes(self.first))
 
 
 if __name__ == "__main__":
