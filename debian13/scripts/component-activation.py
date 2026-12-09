@@ -25,9 +25,9 @@ import tempfile
 
 
 PACKAGE = "flexiwan-agent"
-VERSION = "6.6.7-1"
+VERSION = "6.6.7-2"
 ARCH = "amd64"
-PIN = "583d0d001371a80de4067b416b97160a976d4a826b12ca1c41c0ea7736eb095e"
+PIN = "b0881bbe94f8eccd681c31fa1305d92a94ab11448e83d27aec8c2bfac55871d6"
 LIVE = "opt/flexiwan/src/flexiagent"
 SLOT = f"usr/lib/{PACKAGE}-{VERSION}"
 STATE = ".gate3-component"

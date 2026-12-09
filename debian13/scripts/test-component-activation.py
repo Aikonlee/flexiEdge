@@ -176,7 +176,8 @@ class ActivationTest(unittest.TestCase):
         self.assertFalse(self.state.exists())
 
     def test_control_and_component_identity(self):
-        for changes in ({"version": "6.6.7-2"}, {"component_version": "6.6.7-2"}):
+        self.assertEqual(gate["SLOT"], "usr/lib/flexiwan-agent-6.6.7-2")
+        for changes in ({"version": "6.6.7-3"}, {"component_version": "6.6.7-3"}):
             with self.subTest(changes=changes):
                 self.make_package(**changes)
                 with self.assertRaisesRegex(ValueError, "identity mismatch"):
