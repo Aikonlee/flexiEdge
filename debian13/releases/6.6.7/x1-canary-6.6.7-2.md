@@ -67,7 +67,10 @@ Jump-host retained reports:
 - `apply-ok.txt`
 - `rollback-ok.txt`
 - `post-apply-connectivity.txt`
+- `final-acceptance.txt`
 - package logs, source hashes, baseline metadata
+
+A 24-hour read-only soak job (`x1-soak-24h`, every 30 minutes, 48 runs) probes the device and emits only state changes or unhealthy results; it does not write to X-1.
 
 ## Scope
 
