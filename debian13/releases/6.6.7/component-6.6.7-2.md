@@ -64,6 +64,25 @@ Priority: optional
 
 This metadata is not a signed APT release and must not be given to a device until a separately authorized repository publication exists.
 
+## Signed APT lab publication (isolated, not production)
+
+A disposable lab repository was published with a throwaway GPG key and
+`publish-apt-repo.py`; this is not the production `deb.opensource-opennetworking.org`
+repository and is not a device trust root.
+
+- Webroot: `.work/apt-lab-6.6.7-2/webroot`
+- Signing fingerprint: `0B0E941EF9425E5B83258B8A5DB1E25E289CBF3C`
+- Release ID: `lab-667-2-20261209T144659Z`
+- `InRelease` SHA-256: `7cddb720f3bc0db432e8a6e1278eb065b03c4fa3365accfe09b87d68cd101bd8`
+- `Release` SHA-256: `80c7110891b541d3693306f061b3727cf7105bc9318719daed0c4aa403fffb87`
+- `Release.gpg` SHA-256: `96e6a10df34ee3bfc9b40f5246465b377b98e7b7b60a63102abb31e2a3f45933`
+- `Packages` SHA-256: `e300e8927f9764bb79ca5348733c59da9cfea4b89c5793b3fa9f75b6c7a34096`
+- `gpgv` result: `Good signature from "flexiEdge Lab APT 6.6.7-2"`
+
+The signed lab index points to the exact `6.6.7-2` package SHA-256 and was
+successfully verified by `gpgv`. Production APT publication and production
+device trust remain separate, unauthorized gates.
+
 ## Offline activation/rollback evidence
 
 Using `debian13/scripts/component-activation.py` with the real package and a disposable `/tmp` root:
