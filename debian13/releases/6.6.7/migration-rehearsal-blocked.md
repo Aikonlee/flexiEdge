@@ -1,10 +1,10 @@
 # 6.6.6 → 6.6.7 migration rehearsal
 
-Status: **PARTIALLY UNBLOCKED — migration still NOT ACCEPTED**
+Status: **QEMU FULL-OS PATH PASS — production NOT ACCEPTED**
 
 No physical device, production database, or sealed release ISO was modified.
 
-The stale-package payload was fixed by a fresh `6.6.7-2` build, and the 6.6.6 QEMU baseline now installs and boots. The actual 6.6.6 → 6.6.7 activation/migration has not been run.
+The stale-package payload was fixed by a fresh `6.6.7-2` build; the 6.6.6 QEMU baseline installs, and the destructive 6.6.7 full-OS migration plus 6.6.6 reinstall rollback both boot to the appliance login. Staged-package activation, signed APT publication and real-device acceptance remain open.
 
 ## Artifacts
 
@@ -60,6 +60,39 @@ Read-only installed filesystem:
 - `fwwatchdog.py`: `95a5a03b23625a153d5aff6b45cb671018568a09ab7055bd3017e73915f40938`
 
 The earlier header-only QEMU failure was a test-ISO/GRUB-root issue, not a defective 6.6.6 release ISO. No migration step was executed on this baseline.
+
+## 3a. QEMU full-OS migration and rollback — PASS
+
+Harness: `debian13/scripts/qemu-full-os-migration.sh`
+
+This is the destructive full-OS path on disposable clones, not package activation and not a real appliance.
+
+- Original 6.6.6 baseline qcow2 SHA-256:
+  `85e2a1304ce6eb205b1b7ecaca07ca1ff2e62bb1f29c86b6f728e3d2e79e9e6e`
+- Baseline remained byte-for-byte unchanged.
+- 6.6.6 test ISO SHA-256:
+  `09d054497742af300f0e00aa4bc21bf585bcef3755e1608b91583d2064309d17`
+- 6.6.7 test ISO SHA-256:
+  `91d0822adc536527afa1cb56225338cebaaecd0400be372dbbaf175142db8b92`
+
+Full-OS upgrade:
+
+- Upgrade qcow2: `upgrade-6.6.7.qcow2`, 2,790,260,736 bytes
+- Install marker: `Rebooting`
+- Installed-disk marker: `flexiwan-router login:`
+- `.versions.yaml`: device/router/agent `6.6.7`, VPP `26.02-rc0`, FRR `10.3`
+- build-info: `flexiedge_version=6.6.7`, `production_ready=false`
+- `fwagent.py`: `181a1e3c...`
+
+Full-OS rollback:
+
+- Rollback qcow2: `rollback-6.6.6.qcow2`, 2,805,137,408 bytes
+- Install marker: `Rebooting`
+- Installed-disk marker: `flexiwan-router login:`
+- `.versions.yaml`: device/router/agent `6.6.6`, VPP `26.02-rc0`, FRR `10.3`
+- `fwagent.py`: `8776e2a6...`
+
+Evidence preserved at `.work/qemu-full-os-migration-20261209/` (including both qcow2 images, logs, test ISOs and `report.txt`). This proves the destructive full-ISO path and rollback by reinstall; it does not prove the staged-package activation path or real-device acceptance.
 
 ## 4. What remains
 
