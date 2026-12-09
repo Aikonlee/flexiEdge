@@ -109,8 +109,9 @@ This still does not prove a running service restart or a live device migration.
 - Actual 6.6.6 source-tree copy activation/rollback: PASS
 - Signed APT lab publication: PASS (throwaway key; not production)
 - Production signed APT publication: NOT DONE
-- Device-side package installation/activation: PASS on X-1 (component-only 6.6.2)
-- Real-device rollback: PASS on X-1 (full source restore + 6.6.7-1 package reinstall)
+- Device-side package installation/activation: PASS on X-1 and X-2 (component-only 6.6.2)
+- Real-device rollback: PASS on X-1 and X-2 (full source restore + 6.6.7-1 package reinstall)
 - Dataplane during X-1 canary: PASS (three OSPF Full, peer probes 0% loss, management WebSocket connected)
+- Dataplane during X-2 canary: PASS (three OSPF Full, peer probes 0% loss, management WebSocket connected)
 - Other devices: NOT RUN
 - `production_ready`: unchanged (`false`)

@@ -70,7 +70,7 @@ Jump-host retained reports:
 - `final-acceptance.txt`
 - package logs, source hashes, baseline metadata
 
-A 24-hour read-only soak job (`x1-soak-24h`, every 30 minutes, 48 runs) probes the device and emits only state changes or unhealthy results; it does not write to X-1.
+A 24-hour read-only soak job (`x1-soak-24h`, every 30 minutes, 48 runs) probed the device and emitted only state changes or unhealthy results; it does not write to X-1. The window was **interrupted after 10/48 checks** when the management cable was moved to X-2; both X-1 soak jobs were paused. No completed 24-hour observation is claimed for X-1.
 
 ## Scope
 
