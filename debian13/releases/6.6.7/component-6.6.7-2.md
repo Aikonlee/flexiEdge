@@ -94,11 +94,21 @@ Using `debian13/scripts/component-activation.py` with the real package and a dis
 
 This proves the file transaction mechanics only. It is not device-side GPG verification, a service restart, a device rollout, or hardware acceptance.
 
+The same activation/rollback was also run against a copy of the actual source tree extracted from the verified 6.6.6 installed qcow2 (owner `boler`, directory modes normalized to 755, disposable root mode 700):
+
+- baseline `fwagent.py`: `8776e2a6b9b97d74a3f5bc22bc4a1225bc795e8058bfe0a3d5858a0d8bae4f64`
+- after activation: `181a1e3c2f54d215964498b80bcce3b6d6bdfae3ffd5f6d1dc825a73cc5c581c`
+- after rollback: `8776e2a6b9b97d74a3f5bc22bc4a1225bc795e8058bfe0a3d5858a0d8bae4f64`
+
+This still does not prove a running service restart or a live device migration.
+
 ## Gate status
 
 - Package payload provenance: PASS
 - Offline activation/rollback mechanics: PASS
-- Signed APT publication: NOT DONE
+- Actual 6.6.6 source-tree copy activation/rollback: PASS
+- Signed APT lab publication: PASS (throwaway key; not production)
+- Production signed APT publication: NOT DONE
 - Device-side package installation/activation: NOT RUN
 - Real-device rollback: NOT RUN
 - `production_ready`: unchanged (`false`)

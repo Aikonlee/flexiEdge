@@ -4,7 +4,7 @@ Status: **QEMU FULL-OS PATH PASS — production NOT ACCEPTED**
 
 No physical device, production database, or sealed release ISO was modified.
 
-The stale-package payload was fixed by a fresh `6.6.7-2` build; the 6.6.6 QEMU baseline installs, and the destructive 6.6.7 full-OS migration plus 6.6.6 reinstall rollback both boot to the appliance login. Staged-package activation, signed APT publication and real-device acceptance remain open.
+The stale-package payload was fixed by a fresh `6.6.7-2` build; the 6.6.6 QEMU baseline installs, and the destructive 6.6.7 full-OS migration plus 6.6.6 reinstall rollback both boot to the appliance login. Live staged-package activation, production signed APT publication and real-device acceptance remain open.
 
 ## Artifacts
 
@@ -96,10 +96,10 @@ Evidence preserved at `.work/qemu-full-os-migration-20261209/` (including both q
 
 ## 4. What remains
 
-1. Rebuild `flexiwan-agent_6.6.7-1` from the exact current 6.6.7 rootfs, verify payload hashes and package metadata, and publish/sign it separately. **Package rebuild done as `6.6.7-2`; signed APT publication remains.**
-2. Define and review the activation path from a staged slot into `/opt/flexiwan/src/flexiagent`, including backup, rollback, version-file update, service restart and failure recovery. **Offline file-transaction prototype is pinned to `6.6.7-2` and tested; live service activation remains.**
+1. Rebuild `flexiwan-agent_6.6.7-1` from the exact current 6.6.7 rootfs, verify payload hashes and package metadata, and publish/sign it separately. **Package rebuild done as `6.6.7-2`; signed lab repository PASS; production publication remains.**
+2. Define and review the activation path from a staged slot into `/opt/flexiwan/src/flexiagent`, including backup, rollback, version-file update, service restart and failure recovery. **Offline file-transaction prototype is pinned to `6.6.7-2` and tested against the actual 6.6.6 source tree; live service activation remains.**
 3. Provide a known-good 6.6.6 QEMU disk or fix the 6.6.6 unattended test-ISO boot/launcher path. **Done — 6.6.6 install and installed-disk login verified.**
-4. Then repeat: 6.6.6 baseline → package staging → activation → rollback → 6.6.7 boot verification, followed by destructive full-ISO reinstall and rollback if that is the supported deployment path.
+4. Then repeat: 6.6.6 baseline → package staging → activation → rollback → 6.6.7 boot verification, followed by destructive full-ISO reinstall and rollback if that is the supported deployment path. **Full-ISO migration and reinstall rollback PASS; live staged-package activation remains.**
 5. Keep `production_ready=false` until the package provenance, activation, rollback and device-side acceptance are complete.
 
 ## Prior valid evidence
