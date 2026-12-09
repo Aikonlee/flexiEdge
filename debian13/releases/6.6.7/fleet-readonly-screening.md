@@ -20,7 +20,7 @@ Source: flexiManage `devices` and active `tunnels` collections, projected safe f
   - image/agent/router `6.6.3`
   - `isConnected=true`; document update `2026-12-09T05:17:17Z`
   - WAN `192.168.100.175`
-  - Potential wave-2 candidate only after a base-specific 6.6.3 source/package review; do not reuse X-1's 6.6.2 assumptions unverified.
+  - Potential wave-2 candidate only after a base-specific 6.6.3 source/package review. Direct WAN SSH from the jump host timed out during this screening, so no device-side baseline was collected; management state alone is not sufficient.
 - **X-4** — `FF8E1DBE-93BE-4EBA-926B-7002A6C4CF75`
   - image/agent/router `6.6.7`
   - `isConnected=true`; WAN `192.168.100.171`
