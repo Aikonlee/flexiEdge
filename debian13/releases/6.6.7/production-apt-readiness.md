@@ -62,7 +62,7 @@ Contains the pre-publication pointer, prior `InRelease`/`Packages`, publish log,
 ## Residual gates
 
 - Device-side APT installation/migration is not performed by this publication.
-- The `/info/flexiwan-router/latest` metadata was updated separately to `6.6.7-2` / `2026-12-17T01:50:09Z`; management still needs the component-update code fix deployed.
+- The `/info/flexiwan-router/latest` metadata was updated to `6.6.7-2` / `2026-12-17T01:50:09Z`; production management now reports that deadline after the deployed poller fix.
 - X-1/X-2 are still component-only on 6.6.2 images.
 - `production_ready` remains `false`.
 - The full-image physical-device install, fleet rollout and final release acceptance remain open.

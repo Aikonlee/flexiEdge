@@ -44,7 +44,7 @@ distributionDueDate 2026-12-17T01:50:09Z
 
 The management API still showed the old agent/deadline because `DevSwVersionUpdateManager.pollDevSwRepo()` ignored component-only repository changes when the device version was unchanged.
 
-Candidate commit on flexiManage `dev`:
+Commit on flexiManage `dev`:
 
 `f0cd0022 fix(device-upgrade): accept component-only repository releases`
 
@@ -60,10 +60,36 @@ Tests:
 - `backend/deviceLogic/tests/DevSwVersionUpdateManager.test.js`: 28 passed
 - `backend/periodic/tests/deviceperiodicUpgradeSafety.test.js`: 3 passed
 
-The code is pushed to `origin/dev`; it is **not deployed to production management**.
+## 4. Production deployment
+
+Deployed to the running production management tree:
+
+- Service: `fleximanage-staging` (this is the service behind `manage.miwide.com`)
+- Tree: `/opt/fleximanage-stage`
+- Runtime file: `backend/deviceLogic/DevSwVersionUpdateManager.js`
+- Deployed file SHA-256: `1bded3579e3a0b5332f4dfbf0930cbd619dc8f164a849682f3e72d2dade48941`
+- Deployment snapshot: `/var/lib/fleximanage/deploy-f0cd0022-20261210T021440Z`
+- Service: active, `MainPID=1904009`, `NRestarts=0`, restarted `2026-12-10T02:14:40Z`
+- No nginx change and no frontend build change
+- Restart briefly dropped device management WebSockets; all four devices reconnected
+
+After restart, the application poller updated the production metadata:
+
+```text
+versions.agent = 6.6.7-2
+versions.device = 6.6.7
+versionDeadline = 2026-12-17T01:50:09Z
+```
+
+`https://manage.miwide.com/api/version` now returns:
+
+```json
+{"version":"6.5.1","device":"6.6.7","upgradeDeadline":"2026-12-17T01:50:09.000Z"}
+```
 
 ## Residual
 
-- `https://manage.miwide.com/api/version` still reports `upgradeDeadline=2026-12-11T07:19:33Z` until the fixed management build is deployed and the repository is polled.
 - Automatic upgrades remain disabled at the code level; no device upgrade was queued.
-- Production deployment of the management fix requires a separate authorized release.
+- The management product version remains `6.5.1`; this was a backend fix, not a version bump.
+- X-1/X-2 remain component-only on 6.6.2 images; X-3/X-4 were only read-only controls.
+- The release remains not `production_ready` until the remaining device/fleet gates are closed.
