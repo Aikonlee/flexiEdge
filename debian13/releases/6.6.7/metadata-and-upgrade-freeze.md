@@ -46,7 +46,7 @@ The management API still showed the old agent/deadline because `DevSwVersionUpda
 
 Commit on flexiManage `dev`:
 
-`f0cd0022 fix(device-upgrade): accept component-only repository releases`
+`208d9dc4 fix(device-upgrade): accept component-only repository releases`
 
 Changes:
 
@@ -68,7 +68,8 @@ Deployed to the running production management tree:
 - Tree: `/opt/fleximanage-stage`
 - Runtime file: `backend/deviceLogic/DevSwVersionUpdateManager.js`
 - Deployed file SHA-256: `1bded3579e3a0b5332f4dfbf0930cbd619dc8f164a849682f3e72d2dade48941`
-- Deployment snapshot: `/var/lib/fleximanage/deploy-f0cd0022-20261210T021440Z`
+- Production deployment was made from the pre-rewrite commit `f0cd0022`; its content is byte-identical to the cleaned commit `208d9dc4`.
+- Deployment snapshot: `/var/lib/fleximanage/deploy-f0cd0022-20261210T021440Z` (historical name)
 - Service: active, `MainPID=1904009`, `NRestarts=0`, restarted `2026-12-10T02:14:40Z`
 - No nginx change and no frontend build change
 - Restart briefly dropped device management WebSockets; all four devices reconnected
