@@ -1,47 +1,67 @@
-# Production APT readiness — 6.6.7-2
+# Production APT publication — 6.6.7-2
 
-Status: **PREPARED / BLOCKED on production signing and release authorization**
+Status: **PUBLISHED to production origin and public endpoint (2026-12-10)**
 
-Audit time: 2026-12-09 UTC
+This proves the signed repository publication and a client-side download test. It does not make the image or component `production_ready`; device-side installation and the full release gates remain separate.
 
-## Current production endpoint
+## Endpoint
 
-- URL: `https://deb.opensource-opennetworking.org/current`
-- DNS: Cloudflare addresses (`172.67.145.252`, `104.21.47.87`)
-- `InRelease`: HTTP 200, `cf-cache-status: DYNAMIC`
-- `InRelease` SHA-256: `83b0dcd5db2af8ee09e3ef86a645e7aab0fa1e442fd93b563cd50bc5eccd2e27`
-- Signing key: `9C85 5899 E18B 3020 823A FDF1 B066 4CC7 C45B 00BD`
-- Public key SHA-256: `1f07a7c38fff1fd781c9be9ab07a2f0e61f69b0117e5fdbb87245d4992b786f3`
-- `gpgv`: `Good signature from "flexiEdge Trixie APT Release (deb.opensource-opennetworking.org)"`
-- Release `Date`: `2026-12-04T07:19:33Z`
-- Release `Valid-Until`: `2026-12-11T07:19:33Z` — renewal is time-critical
+- Public URL: `https://deb.opensource-opennetworking.org/current`
+- Origin: `10.0.0.63` (`deb.opensource-opennetworking.org` in the management host's `/etc/hosts`)
+- Signing VM: `instance-20261120-2119`, `aarch64`, `ubuntu@100.96.0.6`
+- Webroot: `/var/www/flexiwan-apt`
+- Signing key fingerprint: `9C855899E18B3020823AFDF1B0664CC7C45B00BD`
+- GNUPGHOME: `/etc/flexiwan-apt/gnupg` (private, outside webroot; key material was not copied or exported)
 
-Current production `Packages` serves:
+## Release
 
-- `flexiwan-agent 6.6.7-1`
-- SHA-256: `583d0d001371a80de4067b416b97160a976d4a826b12ca1c41c0ea7736eb095e`
+- New release ID: `release-6.6.7-2-20261210T015005Z`
+- Previous pointer: `releases/release-6.6.7-1-20261204T0720Z`
+- `current` now points to `releases/release-6.6.7-2-20261210T015005Z`
+- `InRelease` Date: `2026-12-10T01:50:09Z`
+- `InRelease` Valid-Until: `2026-12-17T01:50:09Z`
+- Public `InRelease` SHA-256: `7c809364619447a76666600865a12b10417dad674727dd485b74db79bd47aa58`
+- Production `Packages` serves `flexiwan-agent 6.6.7-2`
+- Package SHA-256: `b0881bbe94f8eccd681c31fa1305d92a94ab11448e83d27aec8c2bfac55871d6`
+- Package payload `fwagent.py`: `181a1e3c2f54d215964498b80bcce3b6d6bdfae3ffd5f6d1dc825a73cc5c581c`
+- The release includes the existing eight VPP dependency packages plus the new agent; the old agent entry is not in the new `Packages` index.
 
-It does **not** serve `6.6.7-2`.
+## Verification
 
-## X-1 observation
+- The publisher validated the package set and signatures with its internal checks.
+- `gpgv` against the exported production public key: `Good signature from "flexiEdge Trixie APT Release (deb.opensource-opennetworking.org)"`.
+- Public `curl` of `current/dists/trixie/InRelease` returned the new Date/Valid-Until.
+- Public `Packages` returned `flexiwan-agent 6.6.7-2`.
+- A disposable amd64 APT client, using only the temporary APT state and the production `signed-by` key, completed:
+  - `apt-get update`
+  - `apt-get download flexiwan-agent=6.6.7-2`
+  - SHA256 check `b0881bbe...`
+- No package was installed on that client.
 
-X-1 has no flexiwan APT source configured. Its current `flexiwan-agent 6.6.7-2` was installed from the reviewed staging package, so the production repository is not an X-1 update path yet.
+## Rollback
 
-## Missing inputs
+- Recorded previous pointer: `releases/release-6.6.7-1-20261204T0720Z`
+- Rollback command shape:
+  ```bash
+  python3 publish-apt-repo.py \
+    --webroot /var/www/flexiwan-apt \
+    --fingerprint 9C855899E18B3020823AFDF1B0664CC7C45B00BD \
+    rollback release-6.6.7-1-20261204T0720Z
+  ```
+- The previous release expires `2026-12-11T07:19:33Z`. After that, rollback must republish the verified previous package set under a fresh release ID rather than selecting the expired metadata.
+- Old release and pool objects are retained.
 
-1. Production signing private key for fingerprint `9C855899E18B3020823AFDF1B0664CC7C45B00BD`, in a dedicated owner-only GNUPGHOME outside the webroot.
-2. Authorized production webroot/publishing account and exact target path.
-3. Explicit approval for a production release ID and `current` cutover.
-4. Confirmation of the release `Valid-Until` window and Cloudflare `/current/*` cache bypass.
-5. A disposable APT client test using the production-signed index, not the lab key.
+## Evidence
 
-## Required publication sequence after authorization
+On the signing VM:
 
-1. Copy the exact `6.6.7-2` package and record its SHA-256.
-2. Publish under a new release ID with `publish-apt-repo.py` and the production signer.
-3. Validate `InRelease`/`Release.gpg`, signed `Packages`, exact package filename/size/hash, and architecture.
-4. Run `apt-get update` and a package-only install in a disposable root; verify live service activation separately.
-5. Atomically select `current`; verify from a second client and read back the exact release ID.
-6. Keep the old release available for rollback until the accepted canary window ends.
+`/home/ubuntu/apt-release-staging/evidence-release-6.6.7-2-20261210T015005Z/`
 
-This is not done by the current step. The signed `6.6.7-2` lab repository under `.work/apt-lab-6.6.7-2/` is isolated and is not a production trust root.
+Contains the pre-publication pointer, prior `InRelease`/`Packages`, publish log, `gpgv` result, agent entry and validity window.
+
+## Residual gates
+
+- Device-side APT installation/migration is not performed by this publication.
+- X-1/X-2 are still component-only on 6.6.2 images.
+- `production_ready` remains `false`.
+- The full-image physical-device install, fleet rollout and final release acceptance remain open.
