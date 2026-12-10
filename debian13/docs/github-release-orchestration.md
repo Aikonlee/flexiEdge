@@ -51,7 +51,9 @@ this implementation deliberately refuses all actual device writes.
 - The build runner needs privileged `sudo -n` access and the full Debian 13 build
   inputs required by `debian13/scripts/build-all.sh`.
 - Package-only candidates are not automatically supported; the agent package builder
-  requires a reviewed Phase 02 rootfs and independently recorded source digest.
+  requires a reviewed Phase 02 rootfs and independently recorded source digest. The
+  candidate workflow derives a build-local digest for the package it creates; that is
+  not a substitute for the independently recorded digest required at release acceptance.
 - Production APT publication and ISO signing require the signing runner and the
   approved GitHub Environment.
 - Device apply/rollback is not implemented by this repository orchestration and
