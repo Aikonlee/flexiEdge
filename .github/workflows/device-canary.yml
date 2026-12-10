@@ -1,0 +1,52 @@
+name: Device canary gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: Named lab target
+        required: true
+        type: string
+      mode:
+        description: Canary operation
+        required: true
+        type: choice
+        options:
+          - preflight
+          - apply
+          - rollback
+        default: preflight
+      version:
+        description: Required for apply mode
+        required: false
+        type: string
+      confirm:
+        description: Enter APPLY or ROLLBACK to authorize the explicit mode
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    runs-on: [self-hosted, linux, x64, flexiedge-lab]
+    environment: flexiedge-lab-canary
+    steps:
+      - name: Checkout gate script
+        uses: actions/checkout@v4
+
+      - name: Run reviewed lab canary gate
+        shell: bash
+        env:
+          DEVICE: ${{ inputs.device }}
+          MODE: ${{ inputs.mode }}
+          VERSION: ${{ inputs.version }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          .github/scripts/device-canary.sh \
+            --device "$DEVICE" \
+            --mode "$MODE" \
+            --version "${VERSION:-}" \
+            --confirm "${CONFIRM:-}"

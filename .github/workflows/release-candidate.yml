@@ -1,0 +1,138 @@
+name: FlexiEdge release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Immutable flexiEdge candidate version
+        required: true
+        type: string
+      ref:
+        description: Repository ref to build
+        required: false
+        default: main
+        type: string
+      build_iso:
+        description: Build the full Trixie ISO
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flexiedge-candidate-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    name: Build candidate
+    runs-on: [self-hosted, linux, x64, flexiedge-build]
+    environment: flexiedge-candidate
+    steps:
+      - name: Checkout requested ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Validate requested version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^[0-9][A-Za-z0-9.+~-]{0,79}$ ]]; then
+            echo "Invalid version: use 1-80 epoch-free characters from A-Z, a-z, 0-9, ., +, ~, and -" >&2
+            exit 1
+          fi
+
+      - name: Run shell and Python syntax checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in scripts/*.sh debian13/scripts/*.sh; do
+            [[ -e "$script" ]] || continue
+            bash -n "$script"
+          done
+          python3 debian13/scripts/test-build-agent-deb.py
+          python3 debian13/scripts/test-component-activation.py
+          python3 debian13/scripts/test-component-release-contract.py
+          python3 debian13/scripts/test-prepare-incremental-release.py
+
+      - name: Build full ISO
+        if: ${{ inputs.build_iso }}
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          sudo -n debian13/scripts/build-all.sh --version "$VERSION"
+
+      - name: Refuse unsupported package-only build
+        if: ${{ !inputs.build_iso }}
+        shell: bash
+        run: |
+          echo "ERROR: package-only candidate build is not available: build-all.sh is the supported full build path." >&2
+          echo "The agent builder requires the reviewed, independently verified Phase 02 rootfs and source digest." >&2
+          exit 1
+
+      - name: Build agent package from Phase 02 rootfs
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          rootfs="debian13/.work/target-rootfs"
+          test -d "$rootfs" || { echo "Missing Phase 02 rootfs: $rootfs" >&2; exit 1; }
+          mkdir -p artifact
+          digest=$(python3 debian13/scripts/build-agent-deb.py "$rootfs" --print-source-digest)
+          python3 debian13/scripts/build-agent-deb.py "$rootfs" \
+            --expected-source-sha256 "$digest" \
+            --version "$VERSION" \
+            --output-dir artifact/packages
+          if compgen -G "debian13/cache/packages/*.deb" >/dev/null; then
+            cp debian13/cache/packages/*.deb artifact/packages/
+          else
+            echo "ERROR: debian13/cache/packages has no VPP dependency packages" >&2
+            exit 1
+          fi
+
+      - name: Assemble and verify candidate artifact
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          iso="debian13/dist/flexiEdge.trixie.${VERSION}.iso"
+          sidecar="${iso}.sha256"
+          manifest="debian13/.work/manifest.json"
+          test -s "$iso" || { echo "Missing candidate ISO: $iso" >&2; exit 1; }
+          test -f "$sidecar" || { echo "Missing candidate checksum: $sidecar" >&2; exit 1; }
+          test -f "$manifest" || { echo "Missing candidate manifest: $manifest" >&2; exit 1; }
+          (cd debian13/dist && sha256sum --strict -c "$(basename "$sidecar")")
+          python3 -m json.tool "$manifest" >/dev/null
+          install -m 0444 "$iso" "artifact/$(basename "$iso")"
+          install -m 0444 "$sidecar" "artifact/$(basename "$sidecar")"
+          install -m 0444 "$manifest" artifact/manifest.json
+          (cd artifact && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+
+      - name: Upload immutable candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: flexiedge-candidate-${{ inputs.version }}
+          path: artifact
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Print digest and refuse publication
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          iso="artifact/flexiEdge.trixie.${VERSION}.iso"
+          digest=$(sha256sum "$iso" | awk '{print $1}')
+          echo "Candidate artifact SHA256=$digest"
+          echo "Candidate artifacts are build-only. No signing or production APT pointer was changed."

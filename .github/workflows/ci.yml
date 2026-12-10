@@ -6,6 +6,9 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -31,3 +34,99 @@ jobs:
             echo "Expected verify-iso.sh to fail on non-exact checksum entry" >&2
             exit 1
           fi
+
+  python-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run supported Python unit tests
+        run: |
+          set -euo pipefail
+          python3 debian13/scripts/test-build-agent-deb.py
+          python3 debian13/scripts/test-component-activation.py
+          python3 debian13/scripts/test-component-release-contract.py
+          python3 debian13/scripts/test-prepare-incremental-release.py
+          bash debian13/scripts/test-publish-apt-repo.sh
+
+  ai-attribution-policy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Reject AI attribution signatures
+        shell: bash
+        run: |
+          python3 <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          attribution = re.compile(
+              r"(?im)^(?:co[- ]authored[- ]by|generated[- ]by|ai[- ](?:authored|assisted)[- ]by)\s*:\s*[^\r\n]*(?:claude|copilot|chatgpt|openai|anthropic|gemini|hermes|codex|cursor)\b"
+          )
+          metadata_name = re.compile(
+              r"(?i)(?:co[- ]authored[- ]by|generated[- ]by|ai[- ](?:authored|assisted)[- ]by)\s*:\s*[^\r\n]*"
+          )
+
+          def git(*args):
+              return subprocess.run(["git", *args], check=True, stdout=subprocess.PIPE, text=True).stdout
+
+          tracked = git("ls-files").splitlines()
+          failures = []
+          for path in tracked:
+              if path == "package-lock.json" or path.endswith("/package-lock.json"):
+                  continue
+              if path.startswith(("node_modules/", "vendor/", "deps/", "third_party/")):
+                  continue
+              if path.endswith(".lock"):
+                  continue
+              try:
+                  with open(path, "r", encoding="utf-8", errors="strict") as stream:
+                      text = stream.read()
+              except (FileNotFoundError, IsADirectoryError, UnicodeDecodeError):
+                  continue
+              for number, line in enumerate(text.splitlines(), 1):
+                  if attribution.search(line) or (
+                      metadata_name.search(line)
+                      and re.search(r"(?i)\b(?:claude|copilot|chatgpt|openai|anthropic|gemini|hermes|codex|cursor)\b", line)
+                  ):
+                      failures.append(f"{path}:{number}: AI attribution signature")
+
+          event = os.environ.get("GITHUB_EVENT_PATH")
+          base = os.environ.get("GITHUB_BASE_SHA")
+          head = os.environ.get("GITHUB_SHA", "HEAD")
+          if event and os.path.isfile(event):
+              import json
+              with open(event, "r", encoding="utf-8") as stream:
+                  payload = json.load(stream)
+              base = (
+                  payload.get("before")
+                  if payload.get("before") not in (None, "0" * 40)
+                  else payload.get("pull_request", {}).get("base", {}).get("sha")
+              ) or base
+          if base:
+              try:
+                  commit_ids = git("rev-list", f"{base}..{head}").splitlines()
+              except subprocess.CalledProcessError:
+                  commit_ids = []
+          else:
+              commit_ids = git("rev-list", "-n", "50", "HEAD").splitlines()
+
+          for commit in commit_ids:
+              message = git("show", "-s", "--format=%B", commit)
+              if attribution.search(message):
+                  failures.append(f"{commit}: commit message contains AI attribution metadata")
+
+          if failures:
+              print("AI attribution policy violation:", file=sys.stderr)
+              for failure in failures:
+                  print(f"  {failure}", file=sys.stderr)
+              sys.exit(1)
+          print("No AI attribution signatures or commit metadata found.")
+          PY

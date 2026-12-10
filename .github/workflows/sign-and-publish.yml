@@ -1,0 +1,132 @@
+name: Sign and publish flexiEdge release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact immutable flexiEdge version
+        required: true
+        type: string
+      release_id:
+        description: Fresh immutable APT release ID
+        required: true
+        type: string
+      artifact_run_id:
+        description: Candidate workflow run ID
+        required: true
+        type: string
+      artifact_name:
+        description: Candidate artifact name
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: flexiedge-sign-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: [self-hosted, linux, arm64, flexiedge-signing]
+    environment: flexiedge-signing
+    steps:
+      - name: Checkout publishing script
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate inputs
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9][A-Za-z0-9.+~-]{0,79}$ ]] || { echo "Invalid version" >&2; exit 1; }
+          [[ "$RELEASE_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "Invalid release_id" >&2; exit 1; }
+          [[ "$ARTIFACT_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid artifact_run_id" >&2; exit 1; }
+          [[ "${{ inputs.artifact_name }}" =~ ^flexiedge-candidate-[A-Za-z0-9.+~-]+$ ]] || { echo "Invalid artifact_name" >&2; exit 1; }
+
+      - name: Require local signing configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in FLEXIEDGE_APT_GNUPGHOME FLEXIEDGE_APT_FINGERPRINT FLEXIEDGE_APT_WEBROOT; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "FAIL CLOSED: local signing runner variable $name is not configured." >&2
+              missing=1
+            fi
+          done
+          [[ "$missing" -eq 0 ]] || exit 1
+          test -d "$FLEXIEDGE_APT_GNUPGHOME" || { echo "GNUPGHOME does not exist" >&2; exit 1; }
+          test -d "$FLEXIEDGE_APT_WEBROOT" || { echo "APT webroot does not exist" >&2; exit 1; }
+          gpg --homedir "$FLEXIEDGE_APT_GNUPGHOME" --batch --list-secret-keys "$FLEXIEDGE_APT_FINGERPRINT" >/dev/null
+
+      - name: Download named candidate artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: candidate
+          run-id: ${{ inputs.artifact_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Verify artifact inventory
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test -f candidate/SHA256SUMS || { echo "Missing SHA256SUMS" >&2; exit 1; }
+          (cd candidate && sha256sum --strict -c SHA256SUMS)
+          iso="candidate/flexiEdge.trixie.${VERSION}.iso"
+          test -s "$iso" || { echo "Missing ISO for exact version: $iso" >&2; exit 1; }
+          test -f "candidate/flexiEdge.trixie.${VERSION}.iso.sha256" || { echo "Missing ISO sidecar" >&2; exit 1; }
+          test -f candidate/manifest.json || { echo "Missing manifest" >&2; exit 1; }
+          mapfile -d '' debs < <(find candidate -type f -name '*.deb' -print0)
+          [[ ${#debs[@]} -gt 0 ]] || { echo "Missing package set: no .deb files in downloaded artifact" >&2; exit 1; }
+          agent="$(find candidate -type f -name "flexiwan-agent_${VERSION}_amd64.deb" -print -quit)"
+          [[ -n "$agent" ]] || { echo "Missing exact agent package: flexiwan-agent_${VERSION}_amd64.deb" >&2; exit 1; }
+          printf 'Verified packages:\n'
+          printf '  %s\n' "${debs[@]}"
+
+      - name: Sign ISO with local signing VM key
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$FLEXIEDGE_APT_GNUPGHOME"
+          export GPG_KEY_ID="$FLEXIEDGE_APT_FINGERPRINT"
+          scripts/sign-iso.sh --output "candidate/flexiEdge.trixie.${VERSION}.iso.asc" \
+            "candidate/flexiEdge.trixie.${VERSION}.iso"
+
+      - name: Publish exact package set
+        shell: bash
+        env:
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          set -euo pipefail
+          mapfile -d '' debs < <(find candidate -type f -name '*.deb' -print0)
+          [[ ${#debs[@]} -gt 0 ]] || exit 1
+          python3 debian13/scripts/publish-apt-repo.py \
+            --webroot "$FLEXIEDGE_APT_WEBROOT" \
+            --fingerprint "$FLEXIEDGE_APT_FINGERPRINT" \
+            publish --gnupghome "$FLEXIEDGE_APT_GNUPGHOME" \
+            --valid-hours 168 "$RELEASE_ID" "${debs[@]}"
+
+      - name: Read back pointer and signed InRelease
+        shell: bash
+        env:
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          set -euo pipefail
+          test "$(readlink "$FLEXIEDGE_APT_WEBROOT/current")" = "releases/$RELEASE_ID"
+          key="$FLEXIEDGE_APT_WEBROOT/current/signing-key.gpg"
+          inrelease="$FLEXIEDGE_APT_WEBROOT/current/dists/trixie/InRelease"
+          test -f "$key" && test -f "$inrelease"
+          gpgv --homedir "$FLEXIEDGE_APT_GNUPGHOME" --keyring "$key" "$inrelease"

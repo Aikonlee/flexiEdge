@@ -1,0 +1,60 @@
+# GitHub release orchestration
+
+GitHub-hosted `ubuntu-latest` runners run syntax checks and Python unit tests only.
+The release-candidate and signing workflows run on dedicated self-hosted runners;
+ordinary pushes and pull requests do not invoke them.
+
+## Required runner labels and environments
+
+- Build runner: `linux`, `x64`, `flexiedge-build`, environment
+  `flexiedge-candidate`.
+- Signing runner: `linux`, `arm64`, `flexiedge-signing`, environment
+  `flexiedge-signing` with required reviewers.
+- Lab runner: `linux`, `x64`, `flexiedge-lab`, environment
+  `flexiedge-lab-canary` with required reviewers.
+
+Configure required reviewers on each GitHub Environment. GitHub should not be
+given a private GPG key, passphrase, signing token, or device credential.
+
+## Signing and production boundaries
+
+The signing runner must configure these local variables without placing values
+in workflow inputs or GitHub secrets:
+
+- `FLEXIEDGE_APT_GNUPGHOME`: dedicated private local GPG home.
+- `FLEXIEDGE_APT_FINGERPRINT`: independently verified full signing fingerprint.
+- `FLEXIEDGE_APT_WEBROOT`: local publisher-owned APT webroot.
+
+The private key stays on the signing VM. The signing workflow publishes only
+the `.deb` files explicitly found in the downloaded candidate artifact and
+verifies the APT `InRelease` plus `current` pointer afterward.
+
+## Candidate artifacts
+
+The candidate artifact is
+`flexiedge-candidate-<version>` and contains the Trixie ISO, ISO `.sha256`,
+`.work/manifest.json` as `manifest.json`, the verified agent and VPP package
+set under `packages/`, and a snapshot `SHA256SUMS`.
+Versions are immutable and must match the Debian-safe syntax enforced by the
+workflows. Checksums are verified by `sha256sum --strict` before publication.
+
+## Lab canary
+
+The lab runner must configure `FLEXIEDGE_LAB_SSH_CONFIG` for a local, credential-
+free SSH configuration and `FLEXIEDGE_LAB_ALLOWLIST` with exact named lab targets.
+The script expects an SSH alias `flexiedge-lab-<device>`. Preflight is read-only.
+Apply requires `confirm: APPLY` and rollback requires `confirm: ROLLBACK`;
+this implementation deliberately refuses all actual device writes.
+
+## Manual prerequisites and limitations
+
+- The build runner needs privileged `sudo -n` access and the full Debian 13 build
+  inputs required by `debian13/scripts/build-all.sh`.
+- Package-only candidates are not automatically supported; the agent package builder
+  requires a reviewed Phase 02 rootfs and independently recorded source digest.
+- Production APT publication and ISO signing require the signing runner and the
+  approved GitHub Environment.
+- Device apply/rollback is not implemented by this repository orchestration and
+  must remain a separate manually reviewed console or automation change.
+- Ordinary push and pull-request workflows never publish APT packages or write to
+  devices.
