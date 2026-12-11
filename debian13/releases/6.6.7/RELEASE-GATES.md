@@ -8,6 +8,7 @@ does not authorize any device, database, signing or fleet change.
 ## P0 — production acceptance
 
 - [ ] X-1/X-2 continuous 24-hour soak reaches 48/48 and the final checks pass.
+- [ ] Explain the single transient SSH probe gap before closing the soak.
 - [ ] Device-side GPG verification of the signed production APT repository.
 - [ ] A clean-device installation from the production APT repository, with rollback.
 - [ ] Physical appliance full-image ISO install, boot, dataplane and rollback.
@@ -17,25 +18,24 @@ does not authorize any device, database, signing or fleet change.
 Current soak state:
 
 - Window started `2026-12-10T01:16Z`.
-- `x1-lan-soak-24h` and `x2-lan-soak-24h`: 46/48 scheduled checks completed.
-- The final one-shot checks ran at `2026-12-11T01:17Z` but two scheduled
-  checks remain; do not close the 24-hour gate until the 48/48 checks and a
-  final read-only probe agree.
+- `x1-lan-soak-24h` and `x2-lan-soak-24h`: 48/48 scheduled checks completed.
+- Final closeout ran at `2026-12-11T02:11Z`; the 48/48 logs and final
+  read-only state are HEALTHY.
 - X-1: `pid=1455719`, `nrestarts=0`, OSPF Full 3, management socket 1.
 - X-2: `pid=3146956`, `nrestarts=0`, OSPF Full 3, management socket 1.
 - One transient `UNAVAILABLE` SSH probe was recorded at
   `2026-12-10T23:29Z`; the next probe at `2026-12-11T00:00Z` was HEALTHY.
-  The transient gap must be explained before final acceptance.
+  This is the only gap; it must be explained before final acceptance.
 
 ## P1 — release automation
 
-- [ ] Install/register self-hosted runner `flexiedge-build` (x86_64, sudo,
+- [x] Install/register self-hosted runner `flexiedge-build` (x86_64, sudo,
       Debian build dependencies).
-- [ ] Install/register self-hosted runner `flexiedge-signing` (arm64 signing VM,
+- [x] Install/register self-hosted runner `flexiedge-signing` (arm64 signing VM,
       local keyring; no GitHub key secret).
-- [ ] Install/register self-hosted runner `flexiedge-lab` (jump host, SSH
+- [x] Install/register self-hosted runner `flexiedge-lab` (jump host, SSH
       allowlist, no embedded credentials).
-- [ ] Create GitHub Environments `flexiedge-candidate`,
+- [x] Create GitHub Environments `flexiedge-candidate`,
       `flexiedge-signing`, `flexiedge-lab-canary` with required reviewers.
 - [ ] Run `release-candidate.yml` and retain its artifact digest.
 - [ ] Run `sign-and-publish.yml` against a non-production release first.
