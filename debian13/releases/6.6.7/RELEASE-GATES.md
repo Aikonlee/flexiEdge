@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 13:48 UTC.
+As of 2026-12-11 13:55 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -93,6 +93,10 @@ Fleet read-only forwarding probe (2026-12-11 13:47 UTC):
 - X-2/X-3/X-4 currently have only one adjacency each (to X-1); this is not a
   full-mesh baseline. Existing adjacencies forward correctly, but the missing
   adjacencies remain an open dataplane/topology issue.
+- X-2 direct check: VXLAN `13`/`7` down, `5` up; WAN underlay to all peers OK;
+  6 IPsec SAs present; OSPF only X-1 Full. A second read-only review recommended
+  leaving X-2 running rather than an unverified VPP teardown or global sync.
+- No mutation was performed on X-2/X-3/X-4.
 
 Current soak state:
 
