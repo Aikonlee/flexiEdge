@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 08:22 UTC.
+As of 2026-12-11 12:00 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -44,22 +44,19 @@ Current soak state:
 
 Candidate build evidence (build-only, not signed or published):
 
-- Run `48724432432` attempt 1 built the candidate successfully and uploaded
-  artifact `flexiedge-candidate-6.6.7` (artifact ID `16493800220`,
-  861,601,778 bytes). GitHub removed that artifact when a redundant attempt 2
-  was started; the exact bytes were recovered locally before deletion.
-- Local recovery copy:
-  `/home/ubuntu/flexiedge-work/debian13/dist/candidate-6.6.7-48724432432/`.
+- Build run `48766038980` completed the ISO and package set; its first upload
+  failed on a runner DNS error (`EAI_AGAIN` to GitHub Azure Blob).
+- Recovery run `48770938271` revalidated `SHA256SUMS` and uploaded artifact
+  `flexiedge-candidate-6.6.7`, artifact ID `16518653356`, 861,604,071 bytes.
 - ISO: `flexiEdge.trixie.6.6.7.iso`
-  SHA256 `0ef07ea9aed8d5b48622eeec34876358f19c3db86c21ac17503791d3137fff74`.
+  SHA256 `8d04f6b95a2d3ef2f180b24a1514b57ce0f111c8037747c45f4a91709fd92bd6`.
 - Agent package: `flexiwan-agent_6.6.7_amd64.deb`
-  SHA256 `ac52b25a218b3a5e41ef83d9b46093fafd8baa450b6369f39a34ec27d588e19d`.
-- Manifest: `flexiedge_version=6.6.7`, `production_ready=false`,
-  flexiagent `head_commit=de770c8f7071b4310ce06f9b880aad3b0f33ea44`.
-- Recovery run `48738332937` rebuilt and verified the ISO but failed at artifact
-  upload because the jump host `100.96.0.16` became unreachable. No GitHub
-  artifact was retained from that attempt.
-- `flexiedge-candidate` required reviewer was restored after the runs.
+  SHA256 `28f2951097dbf463131660814927525e51cd787ca399c469e45ed5016eeb6950`.
+- Manifest: `flexiedge_version=6.6.7`, `production_ready=false`.
+- Local fallback copy from the earlier successful build remains at
+  `/home/ubuntu/flexiedge-work/debian13/dist/candidate-6.6.7-48724432432/`
+  (ISO SHA256 `0ef07ea9aed8d5b48622eeec34876358f19c3db86c21ac17503791d3137fff74`).
+- `flexiedge-candidate` required reviewer was restored after the recovery.
 
 ## P1 — CI and policy
 
