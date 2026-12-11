@@ -17,6 +17,11 @@ on:
         required: false
         default: true
         type: boolean
+      edgeui_source:
+        description: Absolute EDGEUI source path on the self-hosted build runner
+        required: false
+        default: /home/boler/projects/flexiEdge-debian13/.work/build-archives/edgeui-official-6.4.32-20261205T044947Z/build_input
+        type: string
 
 permissions:
   contents: read
@@ -66,9 +71,12 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
+          EDGEUI_SOURCE: ${{ inputs.edgeui_source }}
         run: |
           set -euo pipefail
-          sudo -n debian13/scripts/build-all.sh --version "$VERSION"
+          test -f "$EDGEUI_SOURCE/backend/web_service.py" || { echo "Invalid EDGEUI_SOURCE: $EDGEUI_SOURCE" >&2; exit 1; }
+          test -f "$EDGEUI_SOURCE/client/index.html" || { echo "Invalid EDGEUI_SOURCE: $EDGEUI_SOURCE" >&2; exit 1; }
+          sudo -n env EDGEUI_SOURCE="$EDGEUI_SOURCE" debian13/scripts/build-all.sh --version "$VERSION"
 
       - name: Refuse unsupported package-only build
         if: ${{ !inputs.build_iso }}
