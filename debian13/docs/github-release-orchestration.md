@@ -53,6 +53,9 @@ this implementation deliberately refuses all actual device writes.
 - The full candidate build also requires `EDGEUI_SOURCE`; the workflow has a
   lab-runner default and accepts an explicit `edgeui_source` input. Production
   builds must pin an immutable source path, not a mutable working directory.
+- The candidate build requires a reviewed VPP `.deb` cache; the workflow stages
+  it from `vpp_package_cache` (default: the lab runner's
+  `cache/packages`). The cache is not built by this workflow.
 - Package-only candidates are not automatically supported; the agent package builder
   requires a reviewed Phase 02 rootfs and independently recorded source digest. The
   candidate workflow derives a build-local digest for the package it creates; that is

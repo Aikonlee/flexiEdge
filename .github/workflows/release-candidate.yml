@@ -22,6 +22,11 @@ on:
         required: false
         default: /home/boler/projects/flexiEdge-debian13/.work/build-archives/edgeui-official-6.4.32-20261205T044947Z/build_input
         type: string
+      vpp_package_cache:
+        description: Absolute VPP .deb cache path on the self-hosted build runner
+        required: false
+        default: /home/boler/projects/flexiEdge-debian13/cache/packages
+        type: string
 
 permissions:
   contents: read
@@ -65,6 +70,22 @@ jobs:
           python3 debian13/scripts/test-component-activation.py
           python3 debian13/scripts/test-component-release-contract.py
           python3 debian13/scripts/test-prepare-incremental-release.py
+
+      - name: Stage VPP package cache
+        if: ${{ inputs.build_iso }}
+        shell: bash
+        env:
+          VPP_PACKAGE_CACHE: ${{ inputs.vpp_package_cache }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          debs=("$VPP_PACKAGE_CACHE"/*.deb)
+          if (( ${#debs[@]} == 0 )); then
+            echo "Invalid VPP_PACKAGE_CACHE: no .deb files in $VPP_PACKAGE_CACHE" >&2
+            exit 1
+          fi
+          mkdir -p debian13/cache/packages
+          cp "${debs[@]}" debian13/cache/packages/
 
       - name: Build full ISO
         if: ${{ inputs.build_iso }}
