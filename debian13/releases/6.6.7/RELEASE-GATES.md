@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 13:15 UTC.
+As of 2026-12-11 13:27 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -31,9 +31,28 @@ Current canary preflight (2026-12-11 13:10 UTC) — **HOLD**:
 
 - GitHub `device-canary` preflight run `48789716452` completed success, but it
   only exercises the shallow gate checks.
-- Detailed read-only check found OSPF neighbor count `0` on X-1, X-2, X-3 and
-  X-4; X-1 reports tunnels `2, 5, 7` down.
+- An initial detailed read-only check found OSPF neighbor count `0` on all four
+  devices, including X-1 reporting tunnels `2, 5, 7` down; a later sample at
+  13:27 found X-1 `3`, X-2/X-3/X-4 `1`, confirming a changing, partial
+  dataplane state rather than a stable healthy baseline.
 - No canary apply or rollback was executed; wave-2 remains unapproved.
+
+Read-only baseline diagnosis (2026-12-11 13:27 UTC):
+
+- Management records: all four devices `isConnected=true`, `sync.state=synced`;
+  all active tunnel documents have `deviceAconf=true` and `deviceBconf=true`
+  and `isPending=false`; their `status` is `down`, last changed 2026-12-08.
+- Device OSPF neighbor counts: X-1 `3`, X-2 `1`, X-3 `1`, X-4 `1`.
+- VPP VXLAN state: X-1 `1 up / 2 down`; X-2 `1 up / 2 down`;
+  X-3 `0 up / 3 down`; X-4 `1 up / 2 down`.
+- Underlay WAN probes from X-1 to X-2/X-3/X-4 are all reachable; IPsec SAs
+  with `tunnel Protect` are present.
+- X-1 agent logs show `Tunnels down: 2, 5, 7`, STUN timeouts and
+  `get_interface_dev_id`/`vxlan_tunnel` mapping errors.
+- Classification: management configuration is present and was applied; the
+  remaining fault is in the device dataplane/agent tunnel state, not evidence
+  of a missing management re-push. Canary remains **HOLD** until the dataplane
+  baseline is restored and re-verified.
 
 Current soak state:
 
