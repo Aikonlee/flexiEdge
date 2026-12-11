@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 13:55 UTC.
+As of 2026-12-11 14:07 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -125,6 +125,23 @@ Current soak state:
       environment and keyring/webroot access; the rehearsal configuration has
       been removed.
 - [x] Run `sign-and-publish.yml` against a non-production rehearsal webroot.
+- [x] Configure the production signing runner local `FLEXIEDGE_APT_*`
+      environment and keyring/webroot access.
+
+Production signing environment (2026-12-11 14:06 UTC):
+
+- `flexiedge-signing` runner is active.
+- Service environment:
+  - `FLEXIEDGE_APT_GNUPGHOME=/home/ubuntu/prod-gnupg`
+  - `FLEXIEDGE_APT_FINGERPRINT=9C855899E18B3020823AFDF1B0664CC7C45B00BD`
+  - `FLEXIEDGE_APT_WEBROOT=/var/www/flexiwan-apt`
+- Production keyring copy is owned by `ubuntu`, mode `0700`; a scratch
+  detached signature verified successfully.
+- Production webroot group `flexiedge-publisher` has write access; production
+  `current` pointer remained:
+  `releases/release-6.6.7-2-20261210T015005Z`.
+- No production sign-and-publish run was executed by this configuration
+  change.
 
 Signing rehearsal evidence:
 
