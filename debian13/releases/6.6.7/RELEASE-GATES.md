@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 12:00 UTC.
+As of 2026-12-11 12:43 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -38,9 +38,28 @@ Current soak state:
 - [x] Create GitHub Environments `flexiedge-candidate`,
       `flexiedge-signing`, `flexiedge-lab-canary` with required reviewers.
 - [x] Run `release-candidate.yml` and retain its artifact digest.
-- [ ] Configure the signing runner local `FLEXIEDGE_APT_*` environment and
-      keyring/webroot access; it is not configured yet.
-- [ ] Run `sign-and-publish.yml` against a non-production release first.
+- [ ] Configure the production signing runner local `FLEXIEDGE_APT_*`
+      environment and keyring/webroot access; the rehearsal configuration has
+      been removed.
+- [x] Run `sign-and-publish.yml` against a non-production rehearsal webroot.
+
+Signing rehearsal evidence:
+
+- Run `48784399026`, conclusion `success`, all publishing steps passed.
+- Release ID: `rehearsal-6.6.7-20261211T1245Z`.
+- Rehearsal webroot:
+  `/home/ubuntu/apt-rehearsal-webroot/current` →
+  `releases/rehearsal-6.6.7-20261211T1245Z`.
+- `gpgv` verified `InRelease` with
+  `9C855899E18B3020823AFDF1B0664CC7C45B00BD`: `Good signature`.
+- Signed ISO sidecar:
+  `candidate/flexiEdge.trixie.6.6.7.iso.asc`,
+  SHA256 `2d2b33b9cac3b14de87d85d4e6c6f1736ddcaaef36d36d3c6f3b22e2863c66cd`.
+- Production webroot remained unchanged:
+  `/var/www/flexiwan-apt/current` →
+  `releases/release-6.6.7-2-20261210T015005Z`.
+- Temporary signing runner environment and keyring copy were removed;
+  `flexiedge-signing` required reviewer was restored.
 - [ ] Decide whether device apply/rollback stays manual or is implemented behind
       the existing fail-closed gate.
 
