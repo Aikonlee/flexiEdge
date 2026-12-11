@@ -49,7 +49,10 @@ Candidate build evidence (build-only, not signed or published):
   861,601,778 bytes.
 - ISO: `flexiEdge.trixie.6.6.7.iso`
   SHA256 `0ef07ea9aed8d5b48622eeec34876358f19c3db86c21ac17503791d3137fff74`.
-- Agent package: `flexiwan-agent_6.6.7_amd64.deb`.
+- Agent package: `flexiwan-agent_6.6.7_amd64.deb`
+  SHA256 `ac52b25a218b3a5e41ef83d9b46093fafd8baa450b6369f39a34ec27d588e19d`.
+- Manifest: `flexiedge_version=6.6.7`, `production_ready=false`,
+  flexiagent `head_commit=de770c8f7071b4310ce06f9b880aad3b0f33ea44`.
 - Workflow regenerated `artifact/SHA256SUMS` and verified the ISO sidecar.
 - `flexiedge-candidate` required reviewer was restored after the run.
 
