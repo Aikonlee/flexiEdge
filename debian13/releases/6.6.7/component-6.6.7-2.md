@@ -1,8 +1,8 @@
 # flexiwan-agent 6.6.7-2 component package
 
-Status: **LOCAL CANDIDATE — NOT PUBLISHED**
+Status: **PUBLISHED TO PRODUCTION APT — component canary PASS; whole-device release NOT ACCEPTED**
 
-This record closes the stale-package finding in `migration-rehearsal-blocked.md`. The package was rebuilt from the exact Phase 02 `target-rootfs`; it is not deployed and does not activate itself.
+This record closes the stale-package finding in `migration-rehearsal-blocked.md`. The package was rebuilt from the exact Phase 02 `target-rootfs`; it is not an image migration and does not activate itself.
 
 ## Build input
 
@@ -109,9 +109,19 @@ This still does not prove a running service restart or a live device migration.
 - Actual 6.6.6 source-tree copy activation/rollback: PASS
 - Signed APT lab publication: PASS (throwaway key; not production)
 - Production signed APT publication: PASS (`release-6.6.7-2-20261210T015005Z`; public endpoint verified)
+- Production management metadata: PASS (`deviceSwVersions` reports agent `6.6.7-2`; `/api/version` deadline `2026-12-17T01:50:09Z`)
 - Device-side package installation/activation: PASS on X-1 and X-2 (component-only 6.6.2)
-- Real-device rollback: PASS on X-1 and X-2 (full source restore + 6.6.7-1 package reinstall)
+- Real-device rollback: PASS on X-1 and X-2 (full source restore + `6.6.7-1` package reinstall)
 - Dataplane during X-1 canary: PASS (three OSPF Full, peer probes 0% loss, management WebSocket connected)
 - Dataplane during X-2 canary: PASS (three OSPF Full, peer probes 0% loss, management WebSocket connected)
 - Other devices: NOT RUN
 - `production_ready`: unchanged (`false`)
+
+## Still open
+
+- 24-hour continuous soak: in progress on X-1/X-2 via LAN observation
+- Device-side verification of the signed production APT repository: pending
+- Production APT installation on a device with a clean package source: pending
+- Physical full-image ISO install/migration/rollback: pending
+- Wave-2/fleet rollout: not authorized
+- Final release acceptance and `production_ready=true`: pending

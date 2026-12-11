@@ -1,8 +1,8 @@
 # Wave-2 component canary runbook
 
-Status: **PLANNING ONLY — no second device is authorized or changed**
+Status: **HOLD — X-2 component canary complete; wave-2 target not authorized**
 
-Use after the X-1 24-hour soak completes and the wave-2 target is explicitly selected.
+Use only after the X-1/X-2 24-hour soak completes and a wave-2 target is explicitly selected and approved.
 
 ## Inputs
 
@@ -20,8 +20,9 @@ The existing X-1 scripts are evidence, not a generic installer. Copy the logic o
 
 ## Prerequisites
 
-- X-1 24-hour soak passed or any failure was resolved.
+- X-1/X-2 24-hour soak passed or any failure was resolved.
 - Target device is connected and independently reachable over management SSH.
+- A fresh per-device approval exists for the selected wave-2 target.
 - Root/elevation and out-of-band recovery paths verified for that exact device.
 - Pre-change OSPF/peer/tunnel and management records captured.
 - Full source backup and old package slot/artifact backup written to a root-only staging directory.

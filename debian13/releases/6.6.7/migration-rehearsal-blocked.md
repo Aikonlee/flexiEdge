@@ -4,7 +4,7 @@ Status: **QEMU FULL-OS PATH PASS — production NOT ACCEPTED**
 
 No physical device, production database, or sealed release ISO was modified.
 
-The stale-package payload was fixed by a fresh `6.6.7-2` build; the 6.6.6 QEMU baseline installs, and the destructive 6.6.7 full-OS migration plus 6.6.6 reinstall rollback both boot to the appliance login. Live staged-package activation, production signed APT publication and real-device acceptance remain open.
+The stale-package payload was fixed by a fresh `6.6.7-2` build; the 6.6.6 QEMU baseline installs, and the destructive 6.6.7 full-OS migration plus 6.6.6 reinstall rollback both boot to the appliance login. Production signed APT publication and X-1/X-2 component canaries are complete. Clean-device APT verification, physical full-image acceptance and fleet rollout remain open.
 
 ## Artifacts
 
