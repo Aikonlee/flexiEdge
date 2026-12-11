@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 01:22 UTC.
+As of 2026-12-11 06:24 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -37,10 +37,21 @@ Current soak state:
       allowlist, no embedded credentials).
 - [x] Create GitHub Environments `flexiedge-candidate`,
       `flexiedge-signing`, `flexiedge-lab-canary` with required reviewers.
-- [ ] Run `release-candidate.yml` and retain its artifact digest.
+- [x] Run `release-candidate.yml` and retain its artifact digest.
 - [ ] Run `sign-and-publish.yml` against a non-production release first.
 - [ ] Decide whether device apply/rollback stays manual or is implemented behind
       the existing fail-closed gate.
+
+Candidate build evidence (build-only, not signed or published):
+
+- Run `48724432432`, conclusion `success`, commit `6713f8a`.
+- Artifact `flexiedge-candidate-6.6.7`, artifact ID `16493800220`,
+  861,601,778 bytes.
+- ISO: `flexiEdge.trixie.6.6.7.iso`
+  SHA256 `0ef07ea9aed8d5b48622eeec34876358f19c3db86c21ac17503791d3137fff74`.
+- Agent package: `flexiwan-agent_6.6.7_amd64.deb`.
+- Workflow regenerated `artifact/SHA256SUMS` and verified the ISO sidecar.
+- `flexiedge-candidate` required reviewer was restored after the run.
 
 ## P1 — CI and policy
 
