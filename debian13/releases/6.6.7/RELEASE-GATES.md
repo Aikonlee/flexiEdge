@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 13:41 UTC.
+As of 2026-12-11 13:47 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -66,6 +66,22 @@ Bounded X-1 restart (authorized; 2026-12-11 13:38 UTC):
 - Result: the bounded agent restart did not restore the missing VXLAN/tunnel
   state. Do not proceed to canary; a VPP/agent dataplane recovery or management
   re-sync is a separate authorization.
+
+Independent read-only review (codex + Hermes, 2026-12-11 13:46 UTC):
+
+- X-1 `fping` to all three peer loopbacks: 0% loss (`10.100.0.7`,
+  `10.100.0.13`, `10.100.0.17`).
+- X-1 OSPF Full `3`; installed OSPF routes to `192.168.2.0/24`,
+  `192.168.3.0/24`, `192.168.4.0/24`.
+- VXLAN `vxlan_tunnel5`/`vxlan_tunnel11` report down but RX/TX counters advance;
+  the management config is present and `sync.state=synced`.
+- Codex recommended **not** to stop VPP and **not** to re-sync blindly; the
+  evidence supports a probe/status discrepancy or stale runtime view, not a
+  proven forwarding outage.
+- X-2/X-3/X-4 still show only `1` OSPF Full neighbor each; they are not canary
+  targets yet.
+- No further device write was performed; canary remains **HOLD** pending a
+  stable multi-device baseline and a selected target.
 
 Current soak state:
 
