@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 13:47 UTC.
+As of 2026-12-11 13:48 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -82,6 +82,17 @@ Independent read-only review (codex + Hermes, 2026-12-11 13:46 UTC):
   targets yet.
 - No further device write was performed; canary remains **HOLD** pending a
   stable multi-device baseline and a selected target.
+
+Fleet read-only forwarding probe (2026-12-11 13:47 UTC):
+
+- X-1: 3 OSPF Full peers; fping to `10.100.0.7`, `10.100.0.13`,
+  `10.100.0.17`: all 0% loss.
+- X-2: 1 OSPF Full peer (`10.100.0.6`): 0% loss.
+- X-3: 1 OSPF Full peer (`10.100.0.12`): 0% loss.
+- X-4: 1 OSPF Full peer (`10.100.0.16`): 0% loss.
+- X-2/X-3/X-4 currently have only one adjacency each (to X-1); this is not a
+  full-mesh baseline. Existing adjacencies forward correctly, but the missing
+  adjacencies remain an open dataplane/topology issue.
 
 Current soak state:
 
