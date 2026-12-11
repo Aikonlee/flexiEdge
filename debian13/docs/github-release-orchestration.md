@@ -50,6 +50,9 @@ this implementation deliberately refuses all actual device writes.
 
 - The build runner needs privileged `sudo -n` access and the full Debian 13 build
   inputs required by `debian13/scripts/build-all.sh`.
+- The full candidate build also requires `EDGEUI_SOURCE`; the workflow has a
+  lab-runner default and accepts an explicit `edgeui_source` input. Production
+  builds must pin an immutable source path, not a mutable working directory.
 - Package-only candidates are not automatically supported; the agent package builder
   requires a reviewed Phase 02 rootfs and independently recorded source digest. The
   candidate workflow derives a build-local digest for the package it creates; that is
