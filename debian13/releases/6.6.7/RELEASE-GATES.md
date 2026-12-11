@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 06:24 UTC.
+As of 2026-12-11 08:22 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -44,17 +44,22 @@ Current soak state:
 
 Candidate build evidence (build-only, not signed or published):
 
-- Run `48724432432`, conclusion `success`, commit `6713f8a`.
-- Artifact `flexiedge-candidate-6.6.7`, artifact ID `16493800220`,
-  861,601,778 bytes.
+- Run `48724432432` attempt 1 built the candidate successfully and uploaded
+  artifact `flexiedge-candidate-6.6.7` (artifact ID `16493800220`,
+  861,601,778 bytes). GitHub removed that artifact when a redundant attempt 2
+  was started; the exact bytes were recovered locally before deletion.
+- Local recovery copy:
+  `/home/ubuntu/flexiedge-work/debian13/dist/candidate-6.6.7-48724432432/`.
 - ISO: `flexiEdge.trixie.6.6.7.iso`
   SHA256 `0ef07ea9aed8d5b48622eeec34876358f19c3db86c21ac17503791d3137fff74`.
 - Agent package: `flexiwan-agent_6.6.7_amd64.deb`
   SHA256 `ac52b25a218b3a5e41ef83d9b46093fafd8baa450b6369f39a34ec27d588e19d`.
 - Manifest: `flexiedge_version=6.6.7`, `production_ready=false`,
   flexiagent `head_commit=de770c8f7071b4310ce06f9b880aad3b0f33ea44`.
-- Workflow regenerated `artifact/SHA256SUMS` and verified the ISO sidecar.
-- `flexiedge-candidate` required reviewer was restored after the run.
+- Recovery run `48738332937` rebuilt and verified the ISO but failed at artifact
+  upload because the jump host `100.96.0.16` became unreachable. No GitHub
+  artifact was retained from that attempt.
+- `flexiedge-candidate` required reviewer was restored after the runs.
 
 ## P1 — CI and policy
 
