@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 14:20 UTC.
+As of 2026-12-11 21:06 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -95,6 +95,17 @@ VXLAN state recovery (2026-12-11 14:13 UTC):
 - X-1/X-2 existing peer probes remain 0% loss.
 - Canary apply/rollback was still not executed; X-1/X-2 6.6.7-2 canary records
   remain the historical PASS evidence.
+
+Full-mesh recovery (2026-12-11 21:06 UTC):
+
+- A bounded `systemctl restart flexiwan-router` on X-3 reapplied tunnel 4
+  (X-3/X-4); it remained active with a new MainPID.
+- Management tunnel status is now `up` for all six tunnels: 2, 3, 4, 5, 6, 7.
+- X-1/X-2/X-3/X-4 each report three OSPF Full neighbors.
+- All-to-all overlay `/31` probes from every device now succeed, including
+  the previously failing X-3/X-4 endpoint pair.
+- No package, source, `.versions.yaml`, database or signing change was made
+  for this recovery.
 
 Fleet read-only forwarding probe (2026-12-11 13:47 UTC):
 
