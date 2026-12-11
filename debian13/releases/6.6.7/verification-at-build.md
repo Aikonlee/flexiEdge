@@ -56,6 +56,6 @@ on the kernel command line.
 
 - `production_ready` remains **false**
 - No physical appliance installation has been performed from this ISO
-- X-1 component rollback rehearsal covered the 104-file source tree only; package removal/reinstall is not rehearsed
-- Long soak, device-side signature verification, device-side runtime installation/migration, and production rollout remain pending
+- X-1/X-2 component rollback rehearsals passed; X-2 restored the 642-file source tree and covered package reinstall
+- Long soak, device-side signature verification, clean-device production APT installation/migration, and production rollout remain pending
 - X-1 remains an existing source installation; no destructive ISO install was performed
