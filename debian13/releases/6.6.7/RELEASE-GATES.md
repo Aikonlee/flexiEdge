@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 12:43 UTC.
+As of 2026-12-11 13:15 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -9,11 +9,31 @@ does not authorize any device, database, signing or fleet change.
 
 - [ ] X-1/X-2 continuous 24-hour soak reaches 48/48 and the final checks pass.
 - [ ] Explain the single transient SSH probe gap before closing the soak.
-- [ ] Device-side GPG verification of the signed production APT repository.
+- [x] Device-side GPG verification of the signed production APT repository.
 - [ ] A clean-device installation from the production APT repository, with rollback.
 - [ ] Physical appliance full-image ISO install, boot, dataplane and rollback.
 - [ ] Wave-2 target selection and approval; X-3/X-4 not yet accepted.
 - [ ] Final release acceptance; only then may `production_ready` change.
+
+Device-side GPG verification (2026-12-11 13:10 UTC):
+
+- Temporary signed APT source was used on X-1, X-2, X-3 and X-4; no
+  `/etc/apt` source file or package installation was left behind.
+- Public key SHA256 verified:
+  `1f07a7c38fff1fd781c9be9ab07a2f0e61f69b0117e5fdbb87245d4992b786f3`.
+- APT update verified `InRelease` and `Packages` on all four devices.
+- Downloaded package on all four: `flexiwan-agent 6.6.7-2`, amd64,
+  SHA256 `b0881bbe94f8eccd681c31fa1305d92a94ab11448e83d27aec8c2bfac55871d6`.
+- Devices have no persistent flexiWAN APT source and no `gpg`/`gpgv` binary;
+  APT's own signature verification was used.
+
+Current canary preflight (2026-12-11 13:10 UTC) — **HOLD**:
+
+- GitHub `device-canary` preflight run `48789716452` completed success, but it
+  only exercises the shallow gate checks.
+- Detailed read-only check found OSPF neighbor count `0` on X-1, X-2, X-3 and
+  X-4; X-1 reports tunnels `2, 5, 7` down.
+- No canary apply or rollback was executed; wave-2 remains unapproved.
 
 Current soak state:
 
