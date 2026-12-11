@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-10 20:22 UTC.
+As of 2026-12-11 01:22 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -17,12 +17,15 @@ does not authorize any device, database, signing or fleet change.
 Current soak state:
 
 - Window started `2026-12-10T01:16Z`.
-- `x1-lan-soak-24h` and `x2-lan-soak-24h`: 36/48 scheduled checks completed.
-- Two additional manual read-only probes at `2026-12-10T20:22Z` were HEALTHY.
+- `x1-lan-soak-24h` and `x2-lan-soak-24h`: 46/48 scheduled checks completed.
+- The final one-shot checks ran at `2026-12-11T01:17Z` but two scheduled
+  checks remain; do not close the 24-hour gate until the 48/48 checks and a
+  final read-only probe agree.
 - X-1: `pid=1455719`, `nrestarts=0`, OSPF Full 3, management socket 1.
 - X-2: `pid=3146956`, `nrestarts=0`, OSPF Full 3, management socket 1.
-- Final scheduled check: `2026-12-11T01:16Z`.
-- No ALERT or UNAVAILABLE records in the current LAN logs.
+- One transient `UNAVAILABLE` SSH probe was recorded at
+  `2026-12-10T23:29Z`; the next probe at `2026-12-11T00:00Z` was HEALTHY.
+  The transient gap must be explained before final acceptance.
 
 ## P1 — release automation
 
