@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 14:07 UTC.
+As of 2026-12-11 14:20 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -82,6 +82,19 @@ Independent read-only review (codex + Hermes, 2026-12-11 13:46 UTC):
   targets yet.
 - No further device write was performed; canary remains **HOLD** pending a
   stable multi-device baseline and a selected target.
+
+VXLAN state recovery (2026-12-11 14:13 UTC):
+
+- All previously down VXLAN interfaces were set up on X-1/X-2/X-3/X-4 with
+  `vppctl set interface state <name> up`; no package, source, or service change.
+- X-1 and X-2 now have 3 OSPF Full neighbors each.
+- X-3 and X-4 have 2 OSPF Full neighbors each; the direct X-3/X-4 adjacency is
+  still absent, but both route to each other via X-2.
+- Management tunnel status is now `up` for 2, 3, 5, 6, 7; tunnel 4
+  (X-3/X-4) remains down.
+- X-1/X-2 existing peer probes remain 0% loss.
+- Canary apply/rollback was still not executed; X-1/X-2 6.6.7-2 canary records
+  remain the historical PASS evidence.
 
 Fleet read-only forwarding probe (2026-12-11 13:47 UTC):
 
