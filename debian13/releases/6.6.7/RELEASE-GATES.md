@@ -38,6 +38,8 @@ Current soak state:
 - [x] Create GitHub Environments `flexiedge-candidate`,
       `flexiedge-signing`, `flexiedge-lab-canary` with required reviewers.
 - [x] Run `release-candidate.yml` and retain its artifact digest.
+- [ ] Configure the signing runner local `FLEXIEDGE_APT_*` environment and
+      keyring/webroot access; it is not configured yet.
 - [ ] Run `sign-and-publish.yml` against a non-production release first.
 - [ ] Decide whether device apply/rollback stays manual or is implemented behind
       the existing fail-closed gate.
