@@ -1,6 +1,6 @@
 # Device-side production APT verification (planned gate)
 
-Status: **NOT RUN — requires explicit device authorization**
+Status: **READ-ONLY PASS on X-1/X-2/X-3/X-4 — 2026-12-11; install/activation not run**
 
 Goal: prove that an appliance can verify and consume the signed production
 repository, not just that the management host can.
@@ -46,6 +46,22 @@ This phase is not authorized by the repository change alone.
    connection, OSPF Full and peer probes.
 6. Execute the documented rollback, verify the baseline, then re-apply only
    after rollback passes.
+
+## Result — read-only verification completed
+
+On 2026-12-11, X-1/X-2/X-3/X-4 were checked with a temporary signed APT source
+and temporary cache; no `/etc/apt` source, installed package, or service was
+changed.
+
+- Production key SHA256:
+  `1f07a7c38fff1fd781c9be9ab07a2f0e61f69b0117e5fdbb87245d4992b786f3`
+- APT update verified `InRelease` and `Packages` on all four devices.
+- `flexiwan-agent 6.6.7-2 amd64` downloaded and hashed on all four:
+  `b0881bbe94f8eccd681c31fa1305d92a94ab11448e83d27aec8c2bfac55871d6`.
+- The devices do not have `gpg`/`gpgv` installed; APT's own signature
+  verification was used.
+- No package installation, service restart, or `.versions.yaml` update was
+  performed.
 
 ## Prohibited
 
