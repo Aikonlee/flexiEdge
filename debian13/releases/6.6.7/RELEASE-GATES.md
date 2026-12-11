@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 13:27 UTC.
+As of 2026-12-11 13:41 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -53,6 +53,19 @@ Read-only baseline diagnosis (2026-12-11 13:27 UTC):
   remaining fault is in the device dataplane/agent tunnel state, not evidence
   of a missing management re-push. Canary remains **HOLD** until the dataplane
   baseline is restored and re-verified.
+
+Bounded X-1 restart (authorized; 2026-12-11 13:38 UTC):
+
+- Pre-restart: `MainPID=1455719`, `NRestarts=0`, OSPF Full `3`,
+  VXLAN `vxlan_tunnel11 down / vxlan_tunnel15 up / vxlan_tunnel5 down`,
+  WAN underlay all reachable, management 443 sockets `2`.
+- Action: `systemctl restart flexiwan-router` only; no VPP or package change.
+- Post-restart 13:40 UTC: `MainPID=1331494`, `NRestarts=0`, service active;
+  OSPF Full `3`; VXLAN state unchanged (`11 down / 15 up / 5 down`);
+  management 443 sockets `2`; WAN underlay all reachable.
+- Result: the bounded agent restart did not restore the missing VXLAN/tunnel
+  state. Do not proceed to canary; a VPP/agent dataplane recovery or management
+  re-sync is a separate authorization.
 
 Current soak state:
 
