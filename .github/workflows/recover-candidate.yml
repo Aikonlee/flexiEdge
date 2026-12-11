@@ -1,0 +1,50 @@
+name: Recover candidate artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact immutable flexiEdge version
+        required: true
+        type: string
+      artifact_name:
+        description: Candidate artifact name
+        required: true
+        type: string
+      artifact_path:
+        description: Absolute path containing the already-verified candidate files
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  recover:
+    name: Re-upload verified candidate
+    runs-on: [self-hosted, linux, x64, flexiedge-build]
+    environment: flexiedge-candidate
+    steps:
+      - name: Validate artifact and inventory
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          ARTIFACT_NAME: ${{ inputs.artifact_name }}
+          ARTIFACT_PATH: ${{ inputs.artifact_path }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9][A-Za-z0-9.+~-]{0,79}$ ]] || { echo "Invalid version" >&2; exit 1; }
+          [[ "$ARTIFACT_NAME" =~ ^flexiedge-candidate-[A-Za-z0-9.+~-]+$ ]] || { echo "Invalid artifact_name" >&2; exit 1; }
+          test -d "$ARTIFACT_PATH"
+          test -f "$ARTIFACT_PATH/SHA256SUMS"
+          test -s "$ARTIFACT_PATH/flexiEdge.trixie.${VERSION}.iso"
+          (cd "$ARTIFACT_PATH" && sha256sum --strict -c SHA256SUMS)
+
+      - name: Upload immutable candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ inputs.artifact_path }}
+          if-no-files-found: error
+          retention-days: 30
