@@ -144,3 +144,9 @@ jobs:
           digest=$(sha256sum "$iso" | awk '{print $1}')
           echo "Candidate artifact SHA256=$digest"
           echo "Candidate artifacts are build-only. No signing or production APT pointer was changed."
+
+      - name: Restore workspace ownership for runner cleanup
+        if: always()
+        shell: bash
+        run: |
+          sudo -n chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || true
