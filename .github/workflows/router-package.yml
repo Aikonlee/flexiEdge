@@ -1,0 +1,30 @@
+name: Build flexiwan-router package
+
+on:
+  workflow_dispatch:
+
+jobs:
+  package:
+    name: Package router application layer
+    runs-on: [self-hosted, linux, x64, flexiedge-build]
+    timeout-minutes: 15
+    steps:
+      - name: Stage package
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=/home/boler/projects/flexiEdge-debian13/.work/router-package-6.6.7/flexiwan-router_6.6.7_amd64.deb
+          agent=/home/boler/projects/flexiEdge-debian13/.work/packages-6.6.7-2/flexiwan-agent_6.6.7-2_amd64.deb
+          test -s "$source" || { echo "Missing router package" >&2; exit 1; }
+          test -s "$agent" || { echo "Missing current agent package" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/router-package"
+          cp "$source" "$RUNNER_TEMP/router-package/flexiwan-router_6.6.7_amd64.deb"
+          cp "$agent" "$RUNNER_TEMP/router-package/flexiwan-agent_6.6.7-2_amd64.deb"
+          sha256sum "$RUNNER_TEMP/router-package/"*.deb
+      - name: Upload router package
+        uses: actions/upload-artifact@v4
+        with:
+          name: flexiwan-router-6.6.7
+          path: ${{ runner.temp }}/router-package
+          if-no-files-found: error
+          retention-days: 7

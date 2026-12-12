@@ -19,6 +19,16 @@ on:
         description: Candidate artifact name
         required: true
         type: string
+      router_run_id:
+        description: Optional workflow run ID containing the flexiwan-router package
+        required: false
+        default: ''
+        type: string
+      router_artifact_name:
+        description: Optional router artifact name
+        required: false
+        default: flexiwan-router-6.6.7
+        type: string
 
 permissions:
   contents: read
@@ -49,6 +59,10 @@ jobs:
           [[ "$VERSION" =~ ^[0-9][A-Za-z0-9.+~-]{0,79}$ ]] || { echo "Invalid version" >&2; exit 1; }
           [[ "$RELEASE_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "Invalid release_id" >&2; exit 1; }
           [[ "$ARTIFACT_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid artifact_run_id" >&2; exit 1; }
+          [[ -z "${{ inputs.router_run_id }}" || "${{ inputs.router_run_id }}" =~ ^[0-9]+$ ]] || { echo "Invalid router_run_id" >&2; exit 1; }
+          if [[ -n "${{ inputs.router_run_id }}" ]]; then
+            [[ "${{ inputs.router_artifact_name }}" =~ ^flexiwan-router-[0-9A-Za-z.+~-]+$ ]] || { echo "Invalid router_artifact_name" >&2; exit 1; }
+          fi
           [[ "${{ inputs.artifact_name }}" =~ ^flexiedge-candidate-[A-Za-z0-9.+~-]+$ ]] || { echo "Invalid artifact_name" >&2; exit 1; }
 
       - name: Require local signing configuration
@@ -74,6 +88,27 @@ jobs:
           path: candidate
           run-id: ${{ inputs.artifact_run_id }}
           github-token: ${{ github.token }}
+
+      - name: Download optional router package
+        if: ${{ inputs.router_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.router_artifact_name }}
+          path: router-package
+          run-id: ${{ inputs.router_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Add router package to candidate set
+        if: ${{ inputs.router_run_id != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          debs=(router-package/*.deb)
+          [[ ${#debs[@]} -ge 1 ]] || { echo "Expected router package set" >&2; exit 1; }
+          cp "${debs[@]}" candidate/
+          test -f candidate/flexiwan-router_6.6.7_amd64.deb
+          sha256sum candidate/flexiwan-router_6.6.7_amd64.deb
 
       - name: Verify artifact inventory
         shell: bash
@@ -118,6 +153,16 @@ jobs:
             --fingerprint "$FLEXIEDGE_APT_FINGERPRINT" \
             publish --gnupghome "$FLEXIEDGE_APT_GNUPGHOME" \
             --valid-hours 168 "$RELEASE_ID" "${debs[@]}"
+
+      - name: Publish legacy flexiwan APT key path
+        shell: bash
+        run: |
+          set -euo pipefail
+          keydir="$FLEXIEDGE_APT_WEBROOT/current/gpgkey"
+          mkdir -p "$keydir"
+          cp "$FLEXIEDGE_APT_WEBROOT/current/signing-key.gpg" "$keydir/flexiwan.ng.source.gpg.key"
+          chmod 0644 "$keydir/flexiwan.ng.source.gpg.key"
+          test -s "$keydir/flexiwan.ng.source.gpg.key"
 
       - name: Read back pointer and signed InRelease
         shell: bash
