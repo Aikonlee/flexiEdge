@@ -16,6 +16,10 @@ does not authorize any device, database, signing or fleet change.
     staged live/target files verified. After reboot X-1 stopped answering on
     LAN/WAN; the jump-host serial adapter is attached to X-2, so X-1 needs a
     physical serial console or power-cycle before this can be completed.
+  - 2026-12-12T14:12Z: rebuilt target rootfs to enable `vpp.service` and make
+    `flexiwan-router.service` depend on it; new ISO
+    `bc6bd5a8744bfa6cd6816320d8154671175b7c971c113f771360c69b7db31098`
+    still requires a fresh install/reboot and dataplane test.
 - [x] X-3 component canary to `flexiwan-agent 6.6.7-2` (component-only; image remains 6.6.3).
 - [x] `flexiwan-router 6.6.7` application package built, published to production APT and installed on all four test devices.
 - [ ] Wave-2 target selection and approval; X-3/X-4 full-image acceptance not done.
