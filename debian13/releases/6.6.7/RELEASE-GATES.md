@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-12 02:45 UTC.
+As of 2026-12-12 04:05 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -13,8 +13,28 @@ does not authorize any device, database, signing or fleet change.
 - [ ] A clean-device installation from the production APT repository, with rollback.
 - [ ] Physical appliance full-image ISO install, boot, dataplane and rollback.
 - [x] X-3 component canary to `flexiwan-agent 6.6.7-2` (component-only; image remains 6.6.3).
+- [x] `flexiwan-router 6.6.7` application package built, published to production APT and installed on all four test devices.
 - [ ] Wave-2 target selection and approval; X-3/X-4 full-image acceptance not done.
 - [ ] Final release acceptance; only then may `production_ready` change.
+
+## 2026-12-12 router package and APT source
+
+- `flexiwan-router_6.6.7_amd64.deb`
+  SHA-256 `8f67825c18c14426856ebbcf34d848f9cb37b9540d296c721917081a2419fa59`
+  was published in release `release-6.6.7-5-20261212T0410Z`.
+- Public signed `InRelease` Date `2026-12-12T04:01:17Z`,
+  `Valid-Until 2026-12-19T04:01:17Z`.
+- Public `Packages` contains `flexiwan-router 6.6.7`,
+  `flexiwan-agent 6.6.7-2` and the VPP 26.02-rc0 set.
+- Four devices now have the flexiWAN APT source and binary key:
+  `deb [arch=amd64] https://deb.opensource-opennetworking.org/current trixie main`
+  and `/etc/apt/trusted.gpg.d/flexiwan.gpg`.
+- X-1/X-2/X-3/X-4 all report `device/router/agent 6.6.7`; all maintain three
+  OSPF Full neighbors and all six management tunnels up.
+- The router package is an application-layer package, not a full Debian OS
+  image; full-image installation and clean-device acceptance remain open.
+- Evidence: `router-package-6.6.7.md`.
+
 
 ## 2026-12-12 component canary — X-3
 
