@@ -142,6 +142,10 @@ OUT_SQUASHFS="$WORK_DIR/target-rootfs.squashfs"
 DEBIAN_MIRROR="${DEBIAN_MIRROR:-https://deb.debian.org/debian}"
 SUITE="trixie"
 VERSION="${FLEXI_VERSION:-6.5.1}"
+# The component patch repository is versioned per release. Keep the patch
+# selector aligned with the ISO version so incremental rebuilds do not try to
+# apply an older patch set to an already-patched component checkout.
+export FLEXI_PATCH_VERSION="${FLEXI_PATCH_VERSION:-$VERSION}"
 
 cleanup_mounts() {
   for fs in run sys proc dev/pts dev; do

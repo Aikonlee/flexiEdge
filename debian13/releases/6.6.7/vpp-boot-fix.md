@@ -35,6 +35,16 @@ the first-boot agent has a dataplane socket.
 - `etc/flexiwan/agent/.versions.yaml` reports `device/router/agent: 6.6.7`,
   `vpp: 26.02-rc0`, `frr: 10.3`
 
+## Verification
+
+- QEMU unattended full install from the rebuilt ISO succeeded:
+  - installer wrote a 20G qcow2
+  - installed disk booted to `flexiwan-router login:`
+  - result stored at `/home/boler/qemu-vppfix-20261212/`
+- `02-build-rootfs.sh` now selects the component patch set from
+  `FLEXI_VERSION` unless `FLEXI_PATCH_VERSION` is explicitly set, so a
+  versioned rebuild does not fail against an already-patched checkout.
+
 ## Remaining gates
 
 - Full QEMU install + reboot and physical device install still required.
