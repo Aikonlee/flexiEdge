@@ -12,6 +12,10 @@ does not authorize any device, database, signing or fleet change.
 - [x] Device-side GPG verification of the signed production APT repository.
 - [ ] A clean-device installation from the production APT repository, with rollback.
 - [ ] Physical appliance full-image ISO install, boot, dataplane and rollback.
+  - 2026-12-12T04:15Z: X-1 was armed for the 6.6.7 recovery install with
+    staged live/target files verified. After reboot X-1 stopped answering on
+    LAN/WAN; the jump-host serial adapter is attached to X-2, so X-1 needs a
+    physical serial console or power-cycle before this can be completed.
 - [x] X-3 component canary to `flexiwan-agent 6.6.7-2` (component-only; image remains 6.6.3).
 - [x] `flexiwan-router 6.6.7` application package built, published to production APT and installed on all four test devices.
 - [ ] Wave-2 target selection and approval; X-3/X-4 full-image acceptance not done.
