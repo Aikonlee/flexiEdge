@@ -1,6 +1,6 @@
 # flexiEdge 6.6.7 release gates
 
-As of 2026-12-11 21:06 UTC.
+As of 2026-12-12 02:45 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it
 does not authorize any device, database, signing or fleet change.
@@ -12,8 +12,28 @@ does not authorize any device, database, signing or fleet change.
 - [x] Device-side GPG verification of the signed production APT repository.
 - [ ] A clean-device installation from the production APT repository, with rollback.
 - [ ] Physical appliance full-image ISO install, boot, dataplane and rollback.
-- [ ] Wave-2 target selection and approval; X-3/X-4 not yet accepted.
+- [x] X-3 component canary to `flexiwan-agent 6.6.7-2` (component-only; image remains 6.6.3).
+- [ ] Wave-2 target selection and approval; X-3/X-4 full-image acceptance not done.
 - [ ] Final release acceptance; only then may `production_ready` change.
+
+## 2026-12-12 component canary — X-3
+
+- X-3 (`65E0F9EA-A570-4E3D-AB97-A1CAF1909123`) was on image 6.6.3 with
+  `flexiwan-agent 6.6.7-1` and `fwagent.py` `8776e2a6...`.
+- Production-signed `flexiwan-agent 6.6.7-2` package
+  (`b0881bbe...`) was downloaded to root-owned staging, hash-verified and
+  installed; only the reviewed `fwagent.py` was activated.
+- Final `fwagent.py` is `181a1e3c...`; local `fwagent_api.py`,
+  `fwglobals.py` and `fwwatchdog.py` were preserved.
+- `flexiwan-router`, `vpp` and `frr` are active; OSPF has three Full
+  neighbors; peer probes to all three overlay peers are 0% loss.
+- All six management tunnels remained `up` with both endpoint config flags
+  true; `.versions.yaml` remains 6.6.3 and no image-level claim is made.
+- Full source backup is retained at
+  `/root/x3-667-2-upgrade-20261212T024011Z/`; package rollback to 6.6.7-1
+  was not executed because the old package artifact is not on X-3.
+- Evidence: `x3-canary-6.6.7-2.md`.
+
 
 Device-side GPG verification (2026-12-11 13:10 UTC):
 
