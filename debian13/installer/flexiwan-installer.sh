@@ -216,10 +216,12 @@ P_EFI=$(part_path "$TARGET_DISK" 1)
 P_ROOT=$(part_path "$TARGET_DISK" 2)
 P_REC=$(part_path "$TARGET_DISK" 3)
 
+umount -R /mnt/target /mnt/recovery 2>/dev/null || true
+
 log "Formatting partitions: EFI=$P_EFI ROOT=$P_ROOT RECOVERY=$P_REC"
 mkfs.fat -F 32 -n EFI "$P_EFI" >>"$LOG_FILE" 2>&1
-mkfs.ext4 -F -L FLEXI_ROOT "$P_ROOT" >>"$LOG_FILE" 2>&1
-mkfs.ext4 -F -L FLEXI_RECOVERY "$P_REC" >>"$LOG_FILE" 2>&1
+mkfs.ext4 -F -F -L FLEXI_ROOT "$P_ROOT" >>"$LOG_FILE" 2>&1
+mkfs.ext4 -F -F -L FLEXI_RECOVERY "$P_REC" >>"$LOG_FILE" 2>&1
 
 # Step 5: Deploy target rootfs & recovery partition
 mkdir -p /mnt/target /mnt/recovery

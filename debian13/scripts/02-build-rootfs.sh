@@ -564,12 +564,11 @@ if [[ -n ${EDGEUI_SOURCE:-} ]]; then
   bash "$ROOT_DIR/scripts/install-edgeui.sh" "$ROOTFS" "$EDGEUI_SOURCE"
 fi
 
-# The Agent manages vRouter configuration, but VPP must be running before the
-# agent starts on a fresh appliance. Keep VPP boot-enabled so the first-boot
-# agent has a dataplane socket; the agent still owns router startup and recovery.
-systemctl --root="$ROOTFS" enable vpp.service
+# The agent owns VPP startup. Bare VPP must not run on first boot so host
+# networking stays available for registration.
+systemctl --root="$ROOTFS" disable vpp.service
 vpp_state=$(systemctl --root="$ROOTFS" is-enabled vpp.service || true)
-[[ "$vpp_state" == enabled ]] || { echo "Unexpected VPP unit state: $vpp_state" >&2; exit 1; }
+[[ "$vpp_state" == disabled ]] || { echo "Unexpected VPP unit state: $vpp_state" >&2; exit 1; }
 # The Agent owns the DHCP server lifecycle too. Do not boot a competing/default-enabled Kea.
 kea_state=$(systemctl --root="$ROOTFS" is-enabled kea-dhcp4-server.service || true)
 [[ "$kea_state" == disabled ]] || { echo "Unexpected Kea DHCP unit state: $kea_state" >&2; exit 1; }

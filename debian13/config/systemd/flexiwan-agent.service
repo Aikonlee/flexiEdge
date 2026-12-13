@@ -1,7 +1,7 @@
 [Unit]
 Description=flexiWAN Router
-After=network-online.target vpp.service
-Wants=network-online.target vpp.service
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
