@@ -823,6 +823,8 @@ class FWROUTER_API(FwCfgRequestHandler):
                     # no need to monitor virtual loopback interfaces
                     continue
                 if_name = fwutils.dev_id_to_tap(dev_id)
+                if not if_name:
+                    continue
                 cached_interface = {}
                 cached_interface['if_name'] = if_name
                 cached_interface['addr']        = fwutils.get_interface_address(if_name, log=False)
@@ -1851,6 +1853,8 @@ class FWROUTER_API(FwCfgRequestHandler):
             if not dev_id:
                 continue
             if_name = fwutils.dev_id_to_tap(dev_id)
+            if not if_name:
+                continue
             addr = fwutils.get_interface_address(if_name, log=False)
             if addr:
                 fwglobals.log.debug(f'Pending interface {dev_id} got ip {addr}')
