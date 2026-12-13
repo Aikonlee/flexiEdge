@@ -2509,6 +2509,8 @@ def vpp_startup_conf_add_dpdk_config (vpp_config_filename, devices):
     p.remove_element(config, 'dpdk')
     tup = p.create_element('dpdk')
     config.append(tup)
+    if not os.path.exists('/sys/module/vfio/parameters/enable_unsafe_noiommu_mode'):
+        config['dpdk'].append(p.create_element('uio-driver uio_pci_generic'))
 
     if len(devices) == 0:
         # When the list of devices in the startup.conf file is empty, the vpp attempts
