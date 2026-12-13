@@ -817,6 +817,8 @@ class FWROUTER_API(FwCfgRequestHandler):
         if not self.monitor_interfaces:
             for interface in fwglobals.g.router_cfg.get_interfaces():
                 dev_id  = interface['dev_id']
+                if not dev_id:
+                    continue
                 if fwutils.is_loopback_interface(dev_id=dev_id):
                     # no need to monitor virtual loopback interfaces
                     continue

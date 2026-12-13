@@ -194,41 +194,58 @@ if (( DISK_GB < 10 )); then
 fi
 
 # Step 4: Partitioning (GPT: p1 EFI 512M, p2 Main Root, p3 Recovery 4G)
-log "Wiping and partitioning $TARGET_DISK..."
-wipefs -af "$TARGET_DISK" >>"$LOG_FILE" 2>&1 || true
-sgdisk --zap-all "$TARGET_DISK" >>"$LOG_FILE" 2>&1
-
-DISK_BYTES=$(blockdev --getsize64 "$TARGET_DISK")
-# Use 4GiB recovery partition if disk >= 12GiB, else 2GiB
-RECOVERY_SIZE="4G"
-if (( DISK_BYTES < 12 * 1024 * 1024 * 1024 )); then
-  RECOVERY_SIZE="2G"
-fi
-
-sgdisk -n 1:2048:+512M -t 1:EF00 -c 1:"EFI" "$TARGET_DISK" >>"$LOG_FILE" 2>&1
-sgdisk -n 3:-"${RECOVERY_SIZE}":0 -t 3:8300 -c 3:"FLEXI_RECOVERY" "$TARGET_DISK" >>"$LOG_FILE" 2>&1
-sgdisk -n 2:0:0 -t 2:8300 -c 2:"FLEXI_ROOT" "$TARGET_DISK" >>"$LOG_FILE" 2>&1
-partprobe "$TARGET_DISK" >>"$LOG_FILE" 2>&1 || true
-udevadm settle --timeout=10 2>/dev/null || true
-sleep 2
-
 P_EFI=$(part_path "$TARGET_DISK" 1)
 P_ROOT=$(part_path "$TARGET_DISK" 2)
 P_REC=$(part_path "$TARGET_DISK" 3)
 
+LIVE_RECOVERY=0
+LIVE_SOURCE=$(findmnt -n -o SOURCE "$MEDIA_ROOT" 2>/dev/null || true)
+if [[ -n "$LIVE_SOURCE" ]] &&
+   LIVE_SOURCE=$(readlink -f "$LIVE_SOURCE") &&
+   [[ "$LIVE_SOURCE" == "$(readlink -f "$P_REC")" ]]; then
+  LIVE_RECOVERY=1
+fi
+
+if (( LIVE_RECOVERY )); then
+  log "Preserving the partition table and live recovery partition ($P_REC)."
+else
+  log "Wiping and partitioning $TARGET_DISK..."
+  wipefs -af "$TARGET_DISK" >>"$LOG_FILE" 2>&1 || true
+  sgdisk --zap-all "$TARGET_DISK" >>"$LOG_FILE" 2>&1
+
+  DISK_BYTES=$(blockdev --getsize64 "$TARGET_DISK")
+  # Use 4GiB recovery partition if disk >= 12GiB, else 2GiB
+  RECOVERY_SIZE="4G"
+  if (( DISK_BYTES < 12 * 1024 * 1024 * 1024 )); then
+    RECOVERY_SIZE="2G"
+  fi
+
+  sgdisk -n 1:2048:+512M -t 1:EF00 -c 1:"EFI" "$TARGET_DISK" >>"$LOG_FILE" 2>&1
+  sgdisk -n 3:-"${RECOVERY_SIZE}":0 -t 3:8300 -c 3:"FLEXI_RECOVERY" "$TARGET_DISK" >>"$LOG_FILE" 2>&1
+  sgdisk -n 2:0:0 -t 2:8300 -c 2:"FLEXI_ROOT" "$TARGET_DISK" >>"$LOG_FILE" 2>&1
+  partprobe "$TARGET_DISK" >>"$LOG_FILE" 2>&1 || true
+  udevadm settle --timeout=10 2>/dev/null || true
+  sleep 2
+fi
+
 umount -R /mnt/target /mnt/recovery 2>/dev/null || true
 
-log "Formatting partitions: EFI=$P_EFI ROOT=$P_ROOT RECOVERY=$P_REC"
+log "Formatting partitions: EFI=$P_EFI ROOT=$P_ROOT"
 mkfs.fat -F 32 -n EFI "$P_EFI" >>"$LOG_FILE" 2>&1
 mkfs.ext4 -F -F -L FLEXI_ROOT "$P_ROOT" >>"$LOG_FILE" 2>&1
-mkfs.ext4 -F -F -L FLEXI_RECOVERY "$P_REC" >>"$LOG_FILE" 2>&1
+if (( ! LIVE_RECOVERY )); then
+  log "Formatting recovery partition ($P_REC)..."
+  mkfs.ext4 -F -F -L FLEXI_RECOVERY "$P_REC" >>"$LOG_FILE" 2>&1
+fi
 
 # Step 5: Deploy target rootfs & recovery partition
 mkdir -p /mnt/target /mnt/recovery
 mount "$P_ROOT" /mnt/target
 mkdir -p /mnt/target/boot/efi /mnt/target/recovery
 mount "$P_EFI" /mnt/target/boot/efi
-mount "$P_REC" /mnt/recovery
+if (( ! LIVE_RECOVERY )); then
+  mount "$P_REC" /mnt/recovery
+fi
 
 log "Extracting target rootfs ($TARGET_SQUASHFS) to $P_ROOT..."
 if [[ $UNATTENDED -eq 0 ]]; then
@@ -289,14 +306,16 @@ EOF
 }
 apply_official_netplan
 
-log "Populating recovery partition ($P_REC)..."
-mkdir -p /mnt/recovery/flexi /mnt/recovery/live
-cp "$TARGET_SQUASHFS" /mnt/recovery/flexi/target-rootfs.squashfs
-cp "${MEDIA_ROOT}/live/vmlinuz" /mnt/recovery/live/vmlinuz
-cp "${MEDIA_ROOT}/live/initrd.img" /mnt/recovery/live/initrd.img
-cp "${MEDIA_ROOT}/live/filesystem.squashfs" /mnt/recovery/live/filesystem.squashfs
-if [[ -f /usr/local/sbin/recovery-reinstall.sh ]]; then
-  install -m 0755 /usr/local/sbin/recovery-reinstall.sh /mnt/recovery/recovery-reinstall.sh
+if (( ! LIVE_RECOVERY )); then
+  log "Populating recovery partition ($P_REC)..."
+  mkdir -p /mnt/recovery/flexi /mnt/recovery/live
+  cp "$TARGET_SQUASHFS" /mnt/recovery/flexi/target-rootfs.squashfs
+  cp "${MEDIA_ROOT}/live/vmlinuz" /mnt/recovery/live/vmlinuz
+  cp "${MEDIA_ROOT}/live/initrd.img" /mnt/recovery/live/initrd.img
+  cp "${MEDIA_ROOT}/live/filesystem.squashfs" /mnt/recovery/live/filesystem.squashfs
+  if [[ -f /usr/local/sbin/recovery-reinstall.sh ]]; then
+    install -m 0755 /usr/local/sbin/recovery-reinstall.sh /mnt/recovery/recovery-reinstall.sh
+  fi
 fi
 
 # Step 6: Generate /etc/fstab & install UEFI GRUB
@@ -342,7 +361,9 @@ mountpoint -q /mnt/target/sys/firmware/efi/efivars && umount -lf /mnt/target/sys
 for fs in run sys proc dev/pts dev; do
   umount -lf "/mnt/target/$fs" || true
 done
-umount -lf /mnt/recovery || true
+if (( ! LIVE_RECOVERY )); then
+  umount -lf /mnt/recovery || true
+fi
 umount -lf /mnt/target/boot/efi || true
 umount -lf /mnt/target || true
 sync

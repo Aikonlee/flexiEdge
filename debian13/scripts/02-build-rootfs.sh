@@ -481,7 +481,7 @@ sections = list(re.finditer(r"(?m)^agent:[ \t]*(?:#[^\n]*)?\n((?:[ \t]+[^\n]*\n?
 if len(sections) != 1:
     sys.exit("Expected exactly one agent configuration section")
 section = sections[0]
-body, count = re.subn(r"(?m)^  server:[^\n]*", '  server: "https://manage.miwide.com:3443"', section[1])
+body, count = re.subn(r"(?m)^  server:[^\n]*", '  server: "https://manage.miwide.com:443"', section[1])
 if count != 1:
     sys.exit("Expected exactly one agent.server setting")
 path.write_text(source[:section.start(1)] + body + source[section.end(1):], encoding="utf-8")
