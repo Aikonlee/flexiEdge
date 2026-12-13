@@ -1848,6 +1848,8 @@ class FWROUTER_API(FwCfgRequestHandler):
         """
         do_sync = False
         for dev_id in self.pending_dev_ids:
+            if not dev_id:
+                continue
             if_name = fwutils.dev_id_to_tap(dev_id)
             addr = fwutils.get_interface_address(if_name, log=False)
             if addr:
