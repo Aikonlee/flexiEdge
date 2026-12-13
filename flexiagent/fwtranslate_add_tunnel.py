@@ -518,13 +518,13 @@ def _add_bridge(cmd_list, bridge_cache_key):
 
     :returns: None.
     """
-    # l2.api.json: bridge_domain_add_del (..., bd_id, is_add, ...)
+    # l2.api.json: bridge_domain_add_del_v2 (..., bd_id, is_add, ...)
     cmd = {}
     cmd['cmd'] = {}
     cmd['cmd']['func']      = "call_vpp_api"
     cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
     cmd['cmd']['params']    = {
-                    'api':  "bridge_domain_add_del",
+                    'api':  "bridge_domain_add_del_v2",
                     'args': {
                         'substs': [ { 'add_param':'bd_id', 'val_by_key':bridge_cache_key} ],
                         'is_add':   1,
@@ -532,7 +532,10 @@ def _add_bridge(cmd_list, bridge_cache_key):
                         'forward':  1,
                         'uu_flood': 1,
                         'flood':    1,
-                        'arp_term': 0
+                        'arp_term': 0,
+                        'bd_tag':   "",
+                        'arp_ufwd': 0,
+                        'mac_age':  0
                     },
                     'ignore_retval': False,
     }
@@ -541,10 +544,13 @@ def _add_bridge(cmd_list, bridge_cache_key):
     cmd['revert']['func']   = "call_vpp_api"
     cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
     cmd['revert']['params'] = {
-                    'api':  "bridge_domain_add_del",
+                    'api':  "bridge_domain_add_del_v2",
                     'args': {
                         'substs': [ { 'add_param':'bd_id', 'val_by_key':bridge_cache_key} ],
-                        'is_add':0
+                        'is_add':   0,
+                        'bd_tag':   "",
+                        'arp_ufwd': 0,
+                        'mac_age':  0
                     }
     }
     cmd['revert']['descr']  = "delete bridge"
