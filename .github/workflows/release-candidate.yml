@@ -62,6 +62,21 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
           fetch-depth: 0
+          clean: false
+
+      - name: Clean stale build mounts and untracked build tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          rootfs="$PWD/debian13/.work/target-rootfs"
+          if command -v findmnt >/dev/null 2>&1; then
+            while IFS= read -r mountpoint; do
+              [[ -n "$mountpoint" ]] || continue
+              sudo -n umount -lf "$mountpoint" 2>/dev/null || true
+            done < <(findmnt -rn -o TARGET | grep -F "$rootfs" | sort -r || true)
+          fi
+          sudo -n rm -rf "$rootfs" debian13/.work/repos
+          rm -f debian13/.work/final13-manifest.json
 
       - name: Determine release version and build mode
         id: meta
