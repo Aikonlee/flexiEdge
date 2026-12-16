@@ -47,7 +47,7 @@ concurrency:
 jobs:
   candidate:
     name: Build candidate
-    runs-on: [self-hosted, linux, x64, flexiedge-build]
+    runs-on: [self-hosted, linux, x64]
     outputs:
       version: ${{ steps.meta.outputs.version }}
     env:
