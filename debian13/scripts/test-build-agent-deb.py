@@ -21,6 +21,18 @@ VERSION = "6.6.5+offline1"
 ALLOWLIST = runpy.run_path(str(BUILDER))["ALLOWLIST"]
 
 
+class CandidateProvenanceTest(unittest.TestCase):
+    def test_only_aligned_agent_is_accepted(self):
+        validate = runpy.run_path(str(BUILDER))["agent_commit"]
+        row = {"name": "flexiagent", "head_commit": "764776e3c193514c1eac07304b4d78244e630d72"}
+        manifest = {"base_os": "Debian 13 (Trixie)", "flexiedge_version": "6.6.7",
+                    "production_ready": False, "repositories": [row]}
+        self.assertEqual(validate(manifest), row["head_commit"])
+        row["head_commit"] = "de770c8f7071b4310ce06f9b880aad3b0f33ea44"
+        with self.assertRaisesRegex(ValueError, "unexpected flexiagent head_commit"):
+            validate(manifest)
+
+
 @unittest.skipUnless(os.geteuid() == 0 and os.getegid() == 0,
                      "run as root:root to exercise source ownership checks")
 class BuildAgentTest(unittest.TestCase):
@@ -279,7 +291,8 @@ class BuildAgentTest(unittest.TestCase):
         manifest = json.loads(self.manifest)
         manifest.update(flexiedge_version="6.6.7", production_ready=False)
         agent = manifest["repositories"][0]
-        agent["head_commit"] = agent.pop("commit")
+        del agent["commit"]
+        agent["head_commit"] = "764776e3c193514c1eac07304b4d78244e630d72"
         return manifest
 
     def test_builds_staged_candidate_from_head_commit(self):
@@ -293,7 +306,7 @@ class BuildAgentTest(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(payload)) as members:
             component = json.load(members.extractfile(f"{slot}/component.json"))
             self.assertEqual(component["phase_01_agent_commit"],
-                             "de770c8f7071b4310ce06f9b880aad3b0f33ea44")
+                             "764776e3c193514c1eac07304b4d78244e630d72")
             self.assertTrue(all(name.startswith(f"{slot}/") or name in
                                 (".", "./usr", "./usr/lib", slot) for name in members.getnames()))
         controls = subprocess.check_output(["dpkg-deb", "--ctrl-tarfile", archive])
@@ -313,6 +326,8 @@ class BuildAgentTest(unittest.TestCase):
             ({"production_ready": True}, {}, "candidate production_ready"),
             ({"production_ready": None}, {}, "candidate production_ready"),
             ({}, {"head_commit": "0f20bbef29c7ff285b1e787ad605fc2926c6cefc"},
+             "unexpected flexiagent head_commit"),
+            ({}, {"head_commit": "de770c8f7071b4310ce06f9b880aad3b0f33ea44"},
              "unexpected flexiagent head_commit"),
             ({}, {"head_commit": None}, "unexpected flexiagent head_commit"),
             ({}, {"commit": "a" * 40}, "conflicting flexiagent commit and head_commit"),

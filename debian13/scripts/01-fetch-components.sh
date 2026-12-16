@@ -6,6 +6,10 @@ SRC_DIR="$ROOT_DIR/.work/repos"
 MANIFEST="$ROOT_DIR/.work/manifest.json"
 VERSION="${FLEXI_VERSION:-6.5.1}"
 
+if [[ "$VERSION" == 6.6.7 ]]; then
+  echo "6.6.7 requires reviewed local checkouts and cached packages. Start at phase 02." >&2
+  exit 1
+fi
 mkdir -p "$SRC_DIR"
 
 REPOS=(
@@ -74,14 +78,6 @@ python3 - "$VERSION" "$TMP_ENTRIES" "$MANIFEST" <<'PY'
 import json, sys, datetime
 version, entries_path, out_path = sys.argv[1:4]
 repos = [json.loads(line) for line in open(entries_path) if line.strip()]
-# Phase 01 checks out the compatibility base, then applies the reviewed patch
-# in place; the agent's build-info uses the embedded revision as head_commit.
-# The package builder requires an explicit candidate flag, never an implicit
-# production-ready default.
-for row in repos:
-    if row.get("name") == "flexiagent" and version == "6.6.7":
-        row.pop("commit", None)
-        row["head_commit"] = "de770c8f7071b4310ce06f9b880aad3b0f33ea44"
 doc = {
     "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "flexiedge_version": version,

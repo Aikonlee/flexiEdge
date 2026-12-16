@@ -9,6 +9,13 @@ VERSION="${FLEXI_VERSION:-6.5.1}"
 ISO_LABEL="FLEXIEDGE"
 OUTPUT="${1:-$DIST_DIR/flexiEdge.trixie.${VERSION}.iso}"
 
+MANIFEST="$WORK_DIR/manifest.json"
+if [[ "$VERSION" == 6.6.7 ]]; then
+  MANIFEST="$WORK_DIR/final13-manifest.json"
+  python3 -I "$ROOT_DIR/scripts/prepare-incremental-release.py" \
+    --build-root "$ROOT_DIR" --publish-repo "$ROOT_DIR/.." --version "$VERSION" --check-final13
+fi
+
 [[ -f "$WORK_DIR/live/vmlinuz" ]] || { echo "Missing $WORK_DIR/live/vmlinuz (run 03-build-installer-live.sh first)"; exit 1; }
 [[ -f "$WORK_DIR/target-rootfs.squashfs" ]] || { echo "Missing $WORK_DIR/target-rootfs.squashfs (run 02-build-rootfs.sh first)"; exit 1; }
 
@@ -19,7 +26,13 @@ cp "$WORK_DIR/live/vmlinuz" "$ISO_STAGE/live/vmlinuz"
 cp "$WORK_DIR/live/initrd.img" "$ISO_STAGE/live/initrd.img"
 cp "$WORK_DIR/live/filesystem.squashfs" "$ISO_STAGE/live/filesystem.squashfs"
 cp "$WORK_DIR/target-rootfs.squashfs" "$ISO_STAGE/flexi/target-rootfs.squashfs"
-[[ -f "$WORK_DIR/manifest.json" ]] && cp "$WORK_DIR/manifest.json" "$ISO_STAGE/flexi/manifest.json"
+if [[ "$VERSION" == 6.6.7 || -f "$MANIFEST" ]]; then
+  cp "$MANIFEST" "$ISO_STAGE/flexi/manifest.json"
+fi
+if [[ "$VERSION" == 6.6.7 ]]; then
+  unsquashfs -cat "$ISO_STAGE/flexi/target-rootfs.squashfs" etc/flexiwan/build-info.json |
+    cmp - "$ISO_STAGE/flexi/manifest.json"
+fi
 cp "$ROOT_DIR/installer/grub/iso-grub.cfg" "$ISO_STAGE/boot/grub/grub.cfg"
 
 echo "[04-build-iso] Building standalone UEFI GRUB binary..."

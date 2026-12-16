@@ -363,6 +363,74 @@ def component_patch_state(root, repo, row, previous, version, head, tree, invent
     return state
 
 
+FINAL13_PINS = {
+    **OFFICIAL_BASE_COMMITS,
+    "flexiagent": "764776e3c193514c1eac07304b4d78244e630d72",
+    "flexiRouterVPP": "ab40f963af1ff0aaa513ecc62a9875becc8f07e8",
+    "flexiRouterSB": "f794c7f5c1ed4cbc3e631f81e552d6338c207d24",
+}
+
+
+def final13_inputs(root, publish, version):
+    # These are complete, aligned Git trees. Replaying compatibility patches
+    # against their base commits would describe different sources.
+    require(version == "6.6.7" and root == publish / "debian13",
+            "final13", "run from the publishing checkout for 6.6.7")
+    live = input_file(root, VERSION_FILE, "release_version_input").read_bytes()
+    require(live == b"6.6.7\n", "release_version_input", "expected 6.6.7")
+    publication = repo_state(publish)
+    baseline = "debian13/releases/6.6.7/manifest.build.json"
+    prior = git(publish, "show", f"{publication['head_commit']}:{baseline}", gate="cache_baseline")
+    old = json.loads(prior)
+    require(isinstance(old, dict) and old.get("flexiedge_version") == version
+            and old.get("production_ready") is False, "prior_manifest",
+            "expected a non-production 6.6.7 cache baseline")
+    packages = verify_packages(root, old)
+    inventory = tree_inventory(root)
+    require(not differences(inventory, published_inventory(publish, publication["head_commit"])),
+            "publish_inputs", "build inputs differ from publishing HEAD")
+    repos = root / ".work/repos"
+    pins = dict(FINAL13_PINS)
+    if os.path.lexists(repos / "flexiEdge"):
+        pins["flexiEdge"] = publication["head_commit"]
+    rows = []
+    for name, pin in pins.items():
+        repo = repos / name
+        require(repo.resolve() == repo, "component_checkout", f"linked checkout {name}")
+        state = repo_state(repo, clean_required=True,
+                           allowed_gitlinks=("vpp", "vppsb") if name == "flexiRouter" else ())
+        require(state["head_commit"] == pin, "component_pin", f"unexpected HEAD for {name}")
+        rows.append({"name": name, "path": f".work/repos/{name}", **state})
+    inventory.update(packages)
+    cache = root / ".work/apt-cache-save-662"
+    require(cache.resolve() == cache, "build_inputs", "linked apt dependency cache")
+    for path in sorted(cache.glob("*.deb")):
+        name = path.relative_to(root).as_posix()
+        inventory[name] = file_digest(input_file(root, name, "build_inputs"))
+    inventory[VERSION_FILE] = digest(live)
+    return {
+        "base_os": "Debian 13 (Trixie)", "flexiedge_version": version,
+        "release": f"release{version}", "release_status": "candidate",
+        "build_status": "final13 candidate input inventory", "production_ready": False,
+        "flexiEdge_publish_clone": publication, "build_root_matches_publish_worktree": True,
+        "build_root_publish_head_differences": {}, "build_root_publish_worktree_differences": {},
+        "repositories": rows, "cache_packages_sha256": packages, "inventory_sha256": inventory,
+        "cache_baseline": {"path": baseline, **digest(prior)},
+    }
+
+
+def final13_manifest(root, publish, version, check):
+    path = ".work/final13-manifest.json"
+    document = final13_inputs(root, publish, version)
+    if check:
+        saved = json.loads(input_file(root, path, "stale_manifest").read_bytes())
+        require(isinstance(saved, dict) and saved.pop("generated_at", None) and saved == document,
+                "stale_manifest", "final13 manifest differs from current inputs")
+    else:
+        document["generated_at"] = datetime.now(timezone.utc).isoformat()
+        write_candidate(root / path, document)
+
+
 def prepare(root, publish, version, allow_rebuild=False):
     require(VERSION.fullmatch(version), "release_version", "expected a numeric X.Y.Z version")
     previous_bytes = input_file(root, MANIFEST, "prior_manifest").read_bytes()
@@ -515,10 +583,16 @@ def main():
     parser.add_argument("--version", required=True, help="new numeric X.Y.Z release")
     parser.add_argument("--allow-rebuild", action="store_true",
                         help="allow an explicit rebuild of the same non-production candidate")
-    parser.add_argument("--output", required=True, type=Path, help="new candidate file outside inventoried inputs")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--final13", action="store_true", help="create a fresh .work/final13-manifest.json")
+    mode.add_argument("--check-final13", action="store_true", help="verify final13 against live inputs")
+    mode.add_argument("--output", type=Path, help="new candidate file outside inventoried inputs")
     args = parser.parse_args()
     try:
         root, publish = args.build_root.resolve(), args.publish_repo.resolve()
+        if args.final13 or args.check_final13:
+            final13_manifest(root, publish, args.version, args.check_final13)
+            return
         output = args.output.parent.resolve() / args.output.name
         require(not os.path.lexists(output) and output != root / MANIFEST and output != root / VERSION_FILE,
                 "candidate_output", "output must be a new file and cannot be a live release input")

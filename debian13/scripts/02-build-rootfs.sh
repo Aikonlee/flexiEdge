@@ -147,6 +147,13 @@ VERSION="${FLEXI_VERSION:-6.5.1}"
 # apply an older patch set to an already-patched component checkout.
 export FLEXI_PATCH_VERSION="${FLEXI_PATCH_VERSION:-$VERSION}"
 
+MANIFEST="$WORK_DIR/manifest.json"
+if [[ "$VERSION" == 6.6.7 ]]; then
+  MANIFEST="$WORK_DIR/final13-manifest.json"
+  python3 -I "$ROOT_DIR/scripts/prepare-incremental-release.py" \
+    --build-root "$ROOT_DIR" --publish-repo "$ROOT_DIR/.." --version "$VERSION" --final13
+fi
+
 cleanup_mounts() {
   for fs in run sys proc dev/pts dev; do
     mountpoint -q "$ROOTFS/$fs" && umount -lf "$ROOTFS/$fs" || true
@@ -305,7 +312,9 @@ GRUBEOF
 CHROOT_EOF
 
 # Stage flexiWAN components into /opt/flexiwan/src
-"$ROOT_DIR/scripts/apply-component-patch.sh" flexiagent
+if [[ "$VERSION" != 6.6.7 ]]; then
+  "$ROOT_DIR/scripts/apply-component-patch.sh" flexiagent
+fi
 echo "[02-build-rootfs] Staging flexiWAN components into target rootfs..."
 mkdir -p "$ROOTFS/opt/flexiwan/src" "$ROOTFS/opt/flexiwan/bin" "$ROOTFS/etc/flexiwan/agent" "$ROOTFS/var/log/flexiwan" "$ROOTFS/var/crash"
 for repo in flexiEdge flexiagent flexiRouter flexiRouterVPP flexiRouterSB flexiWANCharts; do
@@ -314,7 +323,9 @@ for repo in flexiEdge flexiagent flexiRouter flexiRouterVPP flexiRouterSB flexiW
   fi
 done
 [[ -d "$ROOTFS/opt/flexiwan/src/flexiagent" ]] || { echo "[02-build-rootfs] ERROR: flexiagent missing in target rootfs" >&2; exit 1; }
-[[ -f "$WORK_DIR/manifest.json" ]] && cp "$WORK_DIR/manifest.json" "$ROOTFS/etc/flexiwan/build-info.json"
+if [[ "$VERSION" == 6.6.7 || -f "$MANIFEST" ]]; then
+  cp "$MANIFEST" "$ROOTFS/etc/flexiwan/build-info.json"
+fi
 
 # Install optional pre-built VPP .deb packages if present
 if compgen -G "$ROOT_DIR/cache/packages/*.deb" >/dev/null; then

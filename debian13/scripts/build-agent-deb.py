@@ -20,6 +20,7 @@ PACKAGE = "flexiwan-agent"
 SOURCE = "opt/flexiwan/src/flexiagent"
 RELEASE = "cfd260c3850b428269823c7f72eaa4c416573700"
 CANDIDATE_VERSION = "6.6.7"
+CANDIDATE_AGENT = "764776e3c193514c1eac07304b4d78244e630d72"
 EMBEDDED_AGENT = "de770c8f7071b4310ce06f9b880aad3b0f33ea44"
 # Phase 01 records HEAD even when the compatibility patch is applied in place.
 PHASE_01_AGENT = "0f20bbef29c7ff285b1e787ad605fc2926c6cefc"
@@ -199,6 +200,32 @@ def read_input(root, path, allowed_modes, *, protected=False):
             return mode, data
 
 
+def agent_commit(manifest):
+    require(isinstance(manifest, dict) and manifest.get("base_os") == "Debian 13 (Trixie)"
+            and isinstance(manifest.get("repositories"), list), "invalid Phase 01 build-info")
+    agents = [entry for entry in manifest["repositories"]
+              if isinstance(entry, dict) and entry.get("name") == "flexiagent"]
+    require(len(agents) == 1, "build-info must contain exactly one flexiagent entry")
+    agent_entry = agents[0]
+    commit = agent_entry.get("commit")
+    head_commit = agent_entry.get("head_commit")
+    require("commit" not in agent_entry or "head_commit" not in agent_entry
+            or commit == head_commit, "conflicting flexiagent commit and head_commit")
+    release_version = manifest.get("flexiedge_version")
+    if ("head_commit" in agent_entry or "production_ready" in manifest
+            or release_version == CANDIDATE_VERSION):
+        require(release_version == CANDIDATE_VERSION,
+                f"candidate flexiedge_version must be {CANDIDATE_VERSION}")
+        require(manifest.get("production_ready") is False,
+                "candidate production_ready must be false")
+        require(head_commit == CANDIDATE_AGENT, "unexpected flexiagent head_commit in build-info")
+        commit = head_commit
+    else:
+        require(commit in (PHASE_01_AGENT, EMBEDDED_AGENT),
+                "unexpected flexiagent commit in Phase 01 build-info")
+    return commit
+
+
 def source_snapshot(rootfs):
     require(rootfs.name == "target-rootfs", "input must be a Phase 02 target-rootfs directory")
     with ExitStack() as stack:
@@ -247,28 +274,7 @@ def source_snapshot(rootfs):
             "target dpkg database already contains flexiwan-agent; review its ownership")
 
     manifest = json.loads(files[manifest_path][1])
-    require(isinstance(manifest, dict) and manifest.get("base_os") == "Debian 13 (Trixie)"
-            and isinstance(manifest.get("repositories"), list), "invalid Phase 01 build-info")
-    agents = [entry for entry in manifest["repositories"]
-              if isinstance(entry, dict) and entry.get("name") == "flexiagent"]
-    require(len(agents) == 1, "build-info must contain exactly one flexiagent entry")
-    agent_entry = agents[0]
-    commit = agent_entry.get("commit")
-    head_commit = agent_entry.get("head_commit")
-    require("commit" not in agent_entry or "head_commit" not in agent_entry
-            or commit == head_commit, "conflicting flexiagent commit and head_commit")
-    release_version = manifest.get("flexiedge_version")
-    if ("head_commit" in agent_entry or "production_ready" in manifest
-            or release_version == CANDIDATE_VERSION):
-        require(release_version == CANDIDATE_VERSION,
-                f"candidate flexiedge_version must be {CANDIDATE_VERSION}")
-        require(manifest.get("production_ready") is False,
-                "candidate production_ready must be false")
-        require(head_commit == EMBEDDED_AGENT, "unexpected flexiagent head_commit in build-info")
-        commit = head_commit
-    else:
-        require(commit in (PHASE_01_AGENT, EMBEDDED_AGENT),
-                "unexpected flexiagent commit in Phase 01 build-info")
+    commit = agent_commit(manifest)
 
     # Canonical JSON hashes path, input mode and bytes, including Phase 02
     # transformations. A digest from the same untrusted tree proves nothing.
@@ -315,7 +321,7 @@ def build(output, version, digest, commit, payload):
         "architecture": "amd64",
         "package_version": version,
         "reference_release": RELEASE,
-        "reference_embedded_agent": EMBEDDED_AGENT,
+        "reference_embedded_agent": commit if commit == CANDIDATE_AGENT else EMBEDDED_AGENT,
         "phase_01_agent_commit": commit,
         "phase_02_input_sha256": digest,
     }, indent=2, sort_keys=True) + "\n").encode())

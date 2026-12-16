@@ -4,6 +4,8 @@
 import base64
 import hashlib
 import json
+import runpy
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -117,6 +119,49 @@ class SyntheticIncrementalRelease(unittest.TestCase):
         row.update(head_commit=head, head_tree=tree)
         self.save_old()
         return repo, pins
+
+    def test_final13_regenerates_from_clean_pins_and_rechecks_inputs(self):
+        module = runpy.run_path(str(TOOL))
+        generate = module["final13_manifest"]
+        pins = module["FINAL13_PINS"]
+        self.assertEqual(pins["flexiagent"], "764776e3c193514c1eac07304b4d78244e630d72")
+        root = self.publish / "debian13"
+        for directory in ("scripts", "patches"):
+            shutil.copytree(self.root / directory, root / directory, dirs_exist_ok=True)
+        for directory in (".work", "cache"):
+            shutil.copytree(self.root / directory, root / directory)
+        self.old.update(flexiedge_version="6.6.7", production_ready=False,
+                        build_root_matches_publish_worktree=False)
+        self.put(root, "releases/6.6.7/manifest.build.json", json.dumps(self.old).encode())
+        git(self.publish, "add", "debian13/scripts", "debian13/patches", "debian13/releases")
+        self.put(self.publish, ".git/info/exclude", b"/debian13/.work/\n/debian13/cache/\n")
+        head, _ = synthetic_revision(self.publish)
+        prior = self.put(root, ".work/manifest.json", json.dumps(self.old).encode())
+        self.put(root, ".work/release-version", b"6.6.7\n")
+        candidate = root / ".work/final13-manifest.json"
+        args = (root, self.publish, "6.6.7")
+        with self.assertRaisesRegex(module["GateError"], "component_pin"):
+            generate(*args, check=False)
+        self.assertFalse(candidate.exists())
+        for name in COMPONENTS:
+            pins[name] = git(root / ".work/repos" / name, "rev-parse", "HEAD").decode().strip()
+        generate(*args, check=False)
+        saved = json.loads(candidate.read_bytes())
+        self.assertEqual(saved["flexiEdge_publish_clone"]["head_commit"], head)
+        self.assertEqual({r["name"]: r["head_commit"] for r in saved["repositories"]}, pins)
+        self.assertTrue(saved["build_root_matches_publish_worktree"])
+        self.assertIs(saved["production_ready"], False)
+        self.assertEqual(json.loads(prior.read_bytes()), self.old)
+        generate(*args, check=True)
+        with self.assertRaises(FileExistsError):
+            generate(*args, check=False)
+        candidate.write_bytes(prior.read_bytes())
+        with self.assertRaisesRegex(module["GateError"], "stale_manifest"):
+            generate(*args, check=True)
+        candidate.write_text(json.dumps(saved))
+        self.put(root, "scripts/synthetic-input", b"changed")
+        with self.assertRaisesRegex(module["GateError"], "publish_inputs"):
+            generate(*args, check=True)
 
     def run_tool(self, version="6.6.7", output=None):
         return subprocess.run(
