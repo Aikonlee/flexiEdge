@@ -31,6 +31,11 @@ on:
         required: false
         default: /home/boler/projects/flexiEdge-debian13/cache/packages
         type: string
+      apt_package_cache:
+        description: Optional Debian package cache path on the self-hosted build runner
+        required: false
+        default: /home/boler/projects/flexiEdge-debian13/.work/apt-cache-save-662
+        type: string
 
 permissions:
   contents: read
@@ -50,6 +55,7 @@ jobs:
       EVENT_BUILD_ISO: ${{ github.event_name != 'workflow_dispatch' || inputs.build_iso }}
       EVENT_EDGEUI_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.edgeui_source || '/home/boler/projects/flexiEdge-debian13/.work/build-archives/edgeui-official-6.4.32-20261205T044947Z/build_input' }}
       EVENT_VPP_PACKAGE_CACHE: ${{ github.event_name == 'workflow_dispatch' && inputs.vpp_package_cache || '/home/boler/projects/flexiEdge-debian13/cache/packages' }}
+      EVENT_APT_PACKAGE_CACHE: ${{ github.event_name == 'workflow_dispatch' && inputs.apt_package_cache || '/home/boler/projects/flexiEdge-debian13/.work/apt-cache-save-662' }}
     steps:
       - name: Checkout requested ref
         uses: actions/checkout@v4
@@ -115,6 +121,22 @@ jobs:
           fi
           mkdir -p debian13/cache/packages
           cp "${debs[@]}" debian13/cache/packages/
+
+      - name: Stage Debian package cache
+        if: ${{ steps.meta.outputs.build_iso == 'true' }}
+        shell: bash
+        env:
+          APT_PACKAGE_CACHE: ${{ env.EVENT_APT_PACKAGE_CACHE }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          debs=("$APT_PACKAGE_CACHE"/*.deb)
+          if (( ${#debs[@]} == 0 )); then
+            echo "APT_PACKAGE_CACHE has no .deb files ($APT_PACKAGE_CACHE); build will use upstream apt"
+            exit 0
+          fi
+          mkdir -p debian13/.work/apt-cache-save-662
+          cp "${debs[@]}" debian13/.work/apt-cache-save-662/
 
       - name: Build full ISO
         if: ${{ steps.meta.outputs.build_iso == 'true' }}
