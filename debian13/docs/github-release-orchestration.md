@@ -20,8 +20,9 @@ publishes the verified ISO assets to a GitHub Release for that tag. Manual
 
 ## Required runner labels and environments
 
-- Build runner: `linux`, `x64`, `flexiedge-build`, environment
-  `flexiedge-candidate`.
+- Build runner: `linux`, `x64`, `flexiedge-build` (tag-triggered ISO builds run
+  automatically on this runner; no GitHub Environment approval gate is used for
+  the ISO artifact build/publish job).
 - Signing runner: `linux`, `arm64`, `flexiedge-signing`, environment
   `flexiedge-signing` with required reviewers.
 - Lab runner: `linux`, `x64`, `flexiedge-lab`, environment
