@@ -1,8 +1,22 @@
 # GitHub release orchestration
 
 GitHub-hosted `ubuntu-latest` runners run syntax checks and Python unit tests only.
-The release-candidate and signing workflows run on dedicated self-hosted runners;
-ordinary pushes and pull requests do not invoke them.
+The release-candidate workflow runs on the dedicated self-hosted build runner;
+ordinary pushes and pull requests do not invoke it. Pushing a release tag
+(`v<version>` or a bare `<version>` such as `6.6.7`) runs the candidate build and
+publishes the verified ISO assets to a GitHub Release for that tag. Manual
+`workflow_dispatch` builds remain build-only and do not publish a release.
+
+## Tag-triggered release
+
+- Tag `v6.6.7` (or `6.6.7`) builds version `6.6.7`; the leading `v` is stripped.
+- The build job materializes `components.lock.json` pins for 6.6.7 and verifies
+  the final13 manifest before phase 02.
+- The publish job downloads the `flexiedge-candidate-<version>` artifact, verifies
+  `SHA256SUMS`, and creates/updates the GitHub Release for the tag with the ISO,
+  ISO `.sha256`, manifest and `SHA256SUMS`.
+- This publishes the ISO release assets only; APT signing and production APT
+  pointer changes remain on the separate signing workflow.
 
 ## Required runner labels and environments
 

@@ -1,6 +1,10 @@
 name: FlexiEdge release candidate
 
 on:
+  push:
+    tags:
+      - 'v*'
+      - '[0-9]*.[0-9]*.[0-9]*'
   workflow_dispatch:
     inputs:
       version:
@@ -32,7 +36,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: flexiedge-candidate-${{ inputs.version }}
+  group: flexiedge-candidate-${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -40,23 +44,37 @@ jobs:
     name: Build candidate
     runs-on: [self-hosted, linux, x64, flexiedge-build]
     environment: flexiedge-candidate
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    env:
+      EVENT_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+      EVENT_BUILD_ISO: ${{ github.event_name != 'workflow_dispatch' || inputs.build_iso }}
+      EVENT_EDGEUI_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.edgeui_source || '/home/boler/projects/flexiEdge-debian13/.work/build-archives/edgeui-official-6.4.32-20261205T044947Z/build_input' }}
+      EVENT_VPP_PACKAGE_CACHE: ${{ github.event_name == 'workflow_dispatch' && inputs.vpp_package_cache || '/home/boler/projects/flexiEdge-debian13/cache/packages' }}
     steps:
       - name: Checkout requested ref
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
           fetch-depth: 0
 
-      - name: Validate requested version
+      - name: Determine release version and build mode
+        id: meta
         shell: bash
-        env:
-          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [[ ! "$VERSION" =~ ^[0-9][A-Za-z0-9.+~-]{0,79}$ ]]; then
+          version="${EVENT_VERSION#v}"
+          if [[ ! "$version" =~ ^[0-9][A-Za-z0-9.+~-]{0,79}$ ]]; then
             echo "Invalid version: use 1-80 epoch-free characters from A-Z, a-z, 0-9, ., +, ~, and -" >&2
             exit 1
           fi
+          case "$EVENT_BUILD_ISO" in
+            true|false) build_iso="$EVENT_BUILD_ISO" ;;
+            *) echo "Invalid build_iso value: $EVENT_BUILD_ISO" >&2; exit 1 ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build_iso=$build_iso" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version=$version build_iso=$build_iso"
 
       - name: Run shell and Python syntax checks
         shell: bash
@@ -71,11 +89,23 @@ jobs:
           python3 debian13/scripts/test-component-release-contract.py
           python3 debian13/scripts/test-prepare-incremental-release.py
 
+      - name: Materialize pinned final13 component sources
+        if: ${{ steps.meta.outputs.version == '6.6.7' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p debian13/.work
+          rm -rf debian13/.work/repos
+          rm -f debian13/.work/final13-manifest.json
+          printf '%s\n' "6.6.7" > debian13/.work/release-version
+          python3 -B debian13/scripts/verify-component-pins.py
+          python3 -B debian13/scripts/verify-component-pins.py --materialize
+
       - name: Stage VPP package cache
-        if: ${{ inputs.build_iso }}
+        if: ${{ steps.meta.outputs.build_iso == 'true' }}
         shell: bash
         env:
-          VPP_PACKAGE_CACHE: ${{ inputs.vpp_package_cache }}
+          VPP_PACKAGE_CACHE: ${{ env.EVENT_VPP_PACKAGE_CACHE }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -88,11 +118,11 @@ jobs:
           cp "${debs[@]}" debian13/cache/packages/
 
       - name: Build full ISO
-        if: ${{ inputs.build_iso }}
+        if: ${{ steps.meta.outputs.build_iso == 'true' }}
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
-          EDGEUI_SOURCE: ${{ inputs.edgeui_source }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          EDGEUI_SOURCE: ${{ env.EVENT_EDGEUI_SOURCE }}
         run: |
           set -euo pipefail
           test -f "$EDGEUI_SOURCE/backend/web_service.py" || { echo "Invalid EDGEUI_SOURCE: $EDGEUI_SOURCE" >&2; exit 1; }
@@ -100,7 +130,7 @@ jobs:
           sudo -n env EDGEUI_SOURCE="$EDGEUI_SOURCE" debian13/scripts/build-all.sh --version "$VERSION"
 
       - name: Refuse unsupported package-only build
-        if: ${{ !inputs.build_iso }}
+        if: ${{ steps.meta.outputs.build_iso != 'true' }}
         shell: bash
         run: |
           echo "ERROR: package-only candidate build is not available: build-all.sh is the supported full build path." >&2
@@ -110,7 +140,7 @@ jobs:
       - name: Build agent package from Phase 02 rootfs
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
           rootfs="debian13/.work/target-rootfs"
@@ -131,12 +161,15 @@ jobs:
       - name: Assemble and verify candidate artifact
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
           iso="debian13/dist/flexiEdge.trixie.${VERSION}.iso"
           sidecar="${iso}.sha256"
           manifest="debian13/.work/manifest.json"
+          if [[ "$VERSION" == "6.6.7" ]]; then
+            manifest="debian13/.work/final13-manifest.json"
+          fi
           test -s "$iso" || { echo "Missing candidate ISO: $iso" >&2; exit 1; }
           test -f "$sidecar" || { echo "Missing candidate checksum: $sidecar" >&2; exit 1; }
           test -f "$manifest" || { echo "Missing candidate manifest: $manifest" >&2; exit 1; }
@@ -150,24 +183,75 @@ jobs:
       - name: Upload immutable candidate
         uses: actions/upload-artifact@v4
         with:
-          name: flexiedge-candidate-${{ inputs.version }}
+          name: flexiedge-candidate-${{ steps.meta.outputs.version }}
           path: artifact
           if-no-files-found: error
           retention-days: 30
 
-      - name: Print digest and refuse publication
+      - name: Print digest and publication boundary
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
           iso="artifact/flexiEdge.trixie.${VERSION}.iso"
           digest=$(sha256sum "$iso" | awk '{print $1}')
           echo "Candidate artifact SHA256=$digest"
-          echo "Candidate artifacts are build-only. No signing or production APT pointer was changed."
+          echo "Tag builds publish the ISO assets to the GitHub release; APT signing and production APT pointer changes remain separate."
 
       - name: Restore workspace ownership for runner cleanup
         if: always()
         shell: bash
         run: |
           sudo -n chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || true
+
+  publish:
+    name: Publish ISO assets to release tag
+    needs: candidate
+    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified candidate artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: flexiedge-candidate-${{ needs.candidate.outputs.version }}
+          path: release-assets
+
+      - name: Verify release asset inventory
+        shell: bash
+        env:
+          VERSION: ${{ needs.candidate.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -f release-assets/SHA256SUMS || { echo "Missing SHA256SUMS" >&2; exit 1; }
+          (cd release-assets && sha256sum --strict -c SHA256SUMS)
+          test -s "release-assets/flexiEdge.trixie.${VERSION}.iso" || { echo "Missing ISO" >&2; exit 1; }
+          test -f "release-assets/flexiEdge.trixie.${VERSION}.iso.sha256" || { echo "Missing ISO checksum" >&2; exit 1; }
+          test -f release-assets/manifest.json || { echo "Missing manifest" >&2; exit 1; }
+          ls -lh release-assets
+
+      - name: Create or update GitHub release for tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.candidate.outputs.version }}
+        run: |
+          set -euo pipefail
+          repo="${{ github.repository }}"
+          assets=(
+            "release-assets/flexiEdge.trixie.${VERSION}.iso"
+            "release-assets/flexiEdge.trixie.${VERSION}.iso.sha256"
+            "release-assets/manifest.json"
+            "release-assets/SHA256SUMS"
+          )
+          if gh release view "$TAG" --repo "$repo" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --repo "$repo" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" \
+              --repo "$repo" \
+              --title "flexiEdge ${VERSION}" \
+              --notes "Automated flexiEdge ISO release from tag ${TAG}. Assets include the ISO, SHA-256 sidecar, manifest and SHA256SUMS. APT signing and production APT pointer changes remain separate."
+          fi

@@ -17,7 +17,16 @@ while [[ $# -gt 0 ]]; do
 done
 
 echo "=== Building flexiEdge Debian 13 ISO (version: $FLEXI_VERSION) ==="
-"$ROOT_DIR/scripts/01-fetch-components.sh"
+if [[ "$FLEXI_VERSION" == "6.6.7" ]]; then
+  echo "=== 6.6.7 uses reviewed component pins; skipping legacy phase 01 ==="
+  mkdir -p "$ROOT_DIR/.work"
+  printf '%s\n' "$FLEXI_VERSION" > "$ROOT_DIR/.work/release-version"
+  rm -f "$ROOT_DIR/.work/final13-manifest.json"
+  python3 -B "$ROOT_DIR/scripts/verify-component-pins.py"
+  python3 -B "$ROOT_DIR/scripts/verify-component-pins.py" --materialize
+else
+  "$ROOT_DIR/scripts/01-fetch-components.sh"
+fi
 "$ROOT_DIR/scripts/02-build-rootfs.sh"
 "$ROOT_DIR/scripts/03-build-installer-live.sh"
 "$ROOT_DIR/scripts/04-build-iso.sh"
