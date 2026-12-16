@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "release": "6.6.7",
+  "flexiEdge_publication": {
+    "head_commit": "cfd260c3850b428269823c7f72eaa4c416573700",
+    "head_tree": "fafb72158b69128a365d8d3fcf39d63d718576e7",
+    "working_tree_clean": true,
+    "note": "The final13 manifest records a clean publication clone but the build root differed from its working tree. See debian13/releases/6.6.7/final13-manifest.json for the deltas."
+  },
+  "components": [
+    {
+      "path": "flexiagent",
+      "name": "flexiagent",
+      "repository": "https://github.com/Aikonlee/flexiagent.git",
+      "commit": "764776e3c193514c1eac07304b4d78244e630d72",
+      "tree": "1d4a82dfbd8cd1eacefb315489085d24c3ceee45"
+    },
+    {
+      "path": "flexirouter",
+      "name": "flexiRouter",
+      "repository": "https://github.com/Aikonlee/flexiRouter.git",
+      "commit": "a5097c1a09b914eaf5ee5a3c7d6c1b31b26df5f9",
+      "tree": "318bddb2ee53169db1051ab9a177595f3422fa7d"
+    },
+    {
+      "path": "flexiroutersb",
+      "name": "flexiRouterSB",
+      "repository": "https://github.com/Aikonlee/flexiRouterSB.git",
+      "commit": "f794c7f5c1ed4cbc3e631f81e552d6338c207d24",
+      "tree": "4a7db255de1336bf7def255f78539a7ca1d8a3c8"
+    },
+    {
+      "path": "flexiroutervpp",
+      "name": "flexiRouterVPP",
+      "repository": "https://github.com/Aikonlee/flexiRouterVPP.git",
+      "commit": "ab40f963af1ff0aaa513ecc62a9875becc8f07e8",
+      "tree": "b4faaca77fe60d0e2d14513e25956448379b749e"
+    },
+    {
+      "path": "flexiwancharts",
+      "name": "flexiWANCharts",
+      "repository": "https://github.com/Aikonlee/flexiWANCharts.git",
+      "commit": "acc9f21abc1f09792f5a927254004de556f1e1d0",
+      "tree": "6edf9d5c2355c146f9e43f1e09758ccce6b4e72f"
+    }
+  ]
+}

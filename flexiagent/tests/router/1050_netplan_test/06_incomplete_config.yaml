@@ -1,7 +1,0 @@
-network:
-    version: 2
-    ethernets:
-        __INTERFACE_3__name:
-            dhcp4: true
-        __INTERFACE_1__name:
-            dhcp4: true

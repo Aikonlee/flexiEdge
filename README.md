@@ -6,6 +6,12 @@ This project assembles a self-installing flexiWAN flexiEdge image that provision
 
 Branch `debian-13` keeps the Focal autoinstall builder and adds a separate Debian 13 (Trixie) product ISO under `debian13/`. Build that image with `debian13/scripts/build-all.sh`. It does not reuse the Ubuntu 20.04 live ISO.
 
+For a final13 (6.6.7) rebuild, the five top-level component submodules are
+pinned in [components.lock.json](components.lock.json). Run
+`python3 -B debian13/scripts/verify-component-pins.py` offline to check provenance.
+See the [release process](debian13/docs/release-process.md#final13-component-sources)
+for materializing build sources before phase 02.
+
 The Trixie installer always shows the target-drive menu, including when only one disk is present, then the destroy warning. The extract gauge reads the squashfs size in Kbytes (not the byte field) and line-buffers updates, so it moves during extraction instead of jumping from 0 to 100. Installer logs go to `/tmp/flexiwan-install.log` only; they are not printed under the dialog.
 
 ## Prerequisites

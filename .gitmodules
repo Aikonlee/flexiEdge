@@ -1,0 +1,15 @@
+[submodule "flexiagent"]
+	path = flexiagent
+	url = https://github.com/Aikonlee/flexiagent.git
+[submodule "flexirouter"]
+	path = flexirouter
+	url = https://github.com/Aikonlee/flexiRouter.git
+[submodule "flexiroutersb"]
+	path = flexiroutersb
+	url = https://github.com/Aikonlee/flexiRouterSB.git
+[submodule "flexiroutervpp"]
+	path = flexiroutervpp
+	url = https://github.com/Aikonlee/flexiRouterVPP.git
+[submodule "flexiwancharts"]
+	path = flexiwancharts
+	url = https://github.com/Aikonlee/flexiWANCharts.git

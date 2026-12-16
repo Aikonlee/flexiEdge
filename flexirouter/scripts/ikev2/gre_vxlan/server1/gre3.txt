@@ -1,3 +1,0 @@
-set int state gre0 up
-set int l2 bridge gre0 12 1
-

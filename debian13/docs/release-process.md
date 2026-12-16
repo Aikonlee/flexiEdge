@@ -8,6 +8,28 @@ agent package is **staged, NON-ACTIVATING source** under
 Device activation, migration of the existing source installation, and hardware
 installation require separate authorization.
 
+## Final13 component sources
+
+From the flexiEdge repository root, verify the five lowercase submodule paths
+against `components.lock.json`, the final13 manifest and `FINAL13_PINS`.
+The offline check accepts absent or empty submodules. To inspect their source,
+run `git submodule update --init` and verify again.
+
+```bash
+python3 -B debian13/scripts/verify-component-pins.py
+python3 -B debian13/scripts/verify-component-pins.py --materialize
+```
+
+The second command fetches missing repositories into
+`debian13/.work/repos/<name>` using the case-sensitive lock names. It checks
+origin, commit, tree and cleanliness and leaves existing checkouts untouched.
+Inspect any failed or partial checkout before retrying. Use these sources
+before phase 02 (`02-build-rootfs.sh`). Avoid rerunning phase 01 via
+`build-all.sh` over them. The manifest, package cache and other build inputs
+are still required. The historical flexiEdge publication checkout differed
+from the build root as recorded in the final13 manifest. Component checks
+alone cannot establish ISO equivalence.
+
 ## 1. Freeze inputs and build on the jump host
 
 Build as `boler` on the amd64 jump host in a dedicated workspace. Set
