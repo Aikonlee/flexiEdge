@@ -1,6 +1,7 @@
-# flexiEdge 6.6.7 final13 — lab release record
+# flexiEdge 6.6.7 final13 — production release record
 
-**Status: LAB CANDIDATE. `production_ready=false`; production cutover is not authorized.**
+**PRODUCTION MILESTONE — FINAL13 CANONICAL.** See the authoritative
+[6.6.7 milestone](MILESTONE-6.6.7.md) for GitHub assets and current APT metadata.
 
 This record captures the final13 ISO digest, the regenerated embedded manifest,
 component source pins, fleet acceptance evidence and the STUN disposition.
@@ -14,6 +15,10 @@ It does not rewrite the historical `manifest.build.json` or `verification-at-bui
 - Sidecar: `flexiEdge.trixie.6.6.7.final13.iso.sha256`
 
 ## Embedded manifest
+
+The candidate fields below are immutable build provenance. The separate
+GitHub Release `manifest.json` records this embedded digest and provenance
+alongside `production_ready=true` and `release_status=production`.
 
 - File: `final13-manifest.json` (copy of the build manifest embedded as
   `/flexi/manifest.json` and `/etc/flexiwan/build-info.json`)
@@ -62,7 +67,7 @@ The four recovery payload files matched final13 stage digests before install.
 
 ## Production APT / GPG evidence (Gate 4)
 
-Public production endpoint verified 2026-12-16 UTC:
+Historical snapshot of the public production endpoint verified 2026-12-16 UTC:
 
 - Endpoint: `https://deb.opensource-opennetworking.org/current`
 - `InRelease` Date: `Sat, 12 Dec 2026 04:01:17 GMT`
@@ -79,10 +84,9 @@ Public production endpoint verified 2026-12-16 UTC:
 See `stun-disposition.md`. The residual STUN warning is documented as
 non-blocking for final13; no dataplane failure was observed.
 
-## Remaining gates
+## Gate closure
 
-- Gate 2 reproducible rebuild from the publication flow is still open; this
-  release record records the exact final13 artifact and build inputs but does
-  not claim byte-for-byte reproduction.
-- Gate 6 production cutover requires explicit human authorization and must
-  remain pending until all release gates are closed.
+[Gates 1–6 are closed](production-release.md#gate-closure). The independent
+[Gate 2 rebuild](gate2-verification.md) passed payload equivalence without
+a byte-identical rebuild claim. Gate 6 records the release owner's approval
+of sealed final13. Automatic device upgrades remain disabled.

@@ -2,10 +2,16 @@
   "schema_version": 1,
   "release": "6.6.7",
   "flexiEdge_publication": {
-    "head_commit": "cfd260c3850b428269823c7f72eaa4c416573700",
-    "head_tree": "fafb72158b69128a365d8d3fcf39d63d718576e7",
+    "head_commit": "a2e878d0fd11443c51ad65cdd582d34b21b4dc0c",
+    "head_tree": "8125668a13f2237713d689c0c0d9f5da96ac6b9a",
     "working_tree_clean": true,
     "note": "The final13 manifest records a clean publication clone but the build root differed from its working tree. See debian13/releases/6.6.7/final13-manifest.json for the deltas."
+  },
+  "canonical_release": {
+    "iso_sha256": "4535b6ba9a6c0a8d3652a677b75e02092b0520411e7b47ff52f27461d5e24d8f",
+    "embedded_manifest_sha256": "2c3358648d282fb16f4c4cf8e0d7756fa40533bb1f0dcdb9d1afffb4ebd4c3a9",
+    "release_tag": "v6.6.7",
+    "note": "Sealed final13 was built from the pinned component sources. Gate 2 verified payload equivalence without claiming a byte-identical rebuild."
   },
   "components": [
     {

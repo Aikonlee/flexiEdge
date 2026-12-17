@@ -5,6 +5,8 @@ on:
     tags:
       - 'v*'
       - '[0-9]*.[0-9]*.[0-9]*'
+      - '!6.6.7-production'
+      - '!v6.6.7'
   workflow_dispatch:
     inputs:
       version:

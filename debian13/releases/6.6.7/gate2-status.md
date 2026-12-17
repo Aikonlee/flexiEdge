@@ -1,5 +1,7 @@
 # flexiEdge 6.6.7 final13 — Gate 2 reproducibility status
 
+> **Historical — superseded.** See the [6.6.7 milestone](MILESTONE-6.6.7.md) for the canonical artifact, gate decisions and production state.
+
 Status: **OPEN — rebuild not executed; code/input reconciliation required.**
 
 Hermes reviewed the external agent (codex) Gate 2 audit and the sealed final13

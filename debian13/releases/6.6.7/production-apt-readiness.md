@@ -1,5 +1,7 @@
 # Production APT publication — 6.6.7-2
 
+> **Historical — superseded.** See the [6.6.7 milestone](MILESTONE-6.6.7.md) for the canonical artifact, gate decisions and production state.
+
 Status: **PUBLISHED to production origin and public endpoint (2026-12-10)**
 
 This proves the signed repository publication and a client-side download test. It does not make the image or component `production_ready`; device-side installation and the full release gates remain separate.

@@ -1,5 +1,7 @@
 # flexiEdge 6.6.7 release gates
 
+> **Historical — superseded.** See the [6.6.7 milestone](MILESTONE-6.6.7.md) for the canonical artifact, gate decisions and production state.
+
 As of 2026-12-12 04:05 UTC.
 
 `production_ready` is still `false`. This file is the release checklist; it

@@ -1,5 +1,7 @@
 # Gate 1 component release · DEVELOPMENT-ONLY
 
+> **Historical — superseded.** See the [6.6.7 milestone](MILESTONE-6.6.7.md) for the canonical artifact, gate decisions and production state.
+
 `component-release.json` is the historical Gate 1 contract for
 `flexiwan-agent 6.6.7-1`. The current production package is
 `6.6.7-2`, documented in `component-6.6.7-2.md`. Do not use the old

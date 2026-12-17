@@ -1,5 +1,7 @@
 # flexiEdge 6.6.7 build verification
 
+> **Historical — superseded.** See the [6.6.7 milestone](MILESTONE-6.6.7.md) for the canonical artifact, gate decisions and production state.
+
 Status: **candidate / NOT PRODUCTION READY**
 
 ## Artifact

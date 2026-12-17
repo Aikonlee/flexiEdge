@@ -1,19 +1,14 @@
 # flexiEdge 6.6.7 final13 — production release switch
 
-**Release decision: final13 is selected as the 6.6.7 production release artifact.**
+**Sealed final13 is the canonical production ISO.** The
+[6.6.7 milestone](MILESTONE-6.6.7.md) is authoritative for asset digests,
+tag alignment, current APT validity and rollout policy.
 
-This release record closes the Gate 1–6 flow for the sealed final13 ISO. The
-sealed ISO and its embedded manifest are immutable; the embedded manifest
-retains `production_ready=false` for provenance. This production release
-record is the release-channel decision and does not rewrite the sealed ISO.
-
-## Artifact
-
-- ISO: `flexiEdge.trixie.6.6.7.final13.iso`
-- Size: `806619136` bytes
-- SHA-256: `4535b6ba9a6c0a8d3652a677b75e02092b0520411e7b47ff52f27461d5e24d8f`
-- Embedded manifest SHA-256: `2c3358648d282fb16f4c4cf8e0d7756fa40533bb1f0dcdb9d1afffb4ebd4c3a9`
-- Release tag: `6.6.7-production`
+GitHub Release `v6.6.7` uses the unchanged `flexiEdge.trixie.6.6.7.final13.iso`
+as `flexiEdge.trixie.6.6.7.iso` with its matching checksum sidecar.
+The release-channel `manifest.json` records `production_ready=true` and
+`release_status=production` and identifies the immutable embedded manifest
+by SHA-256. Its embedded `production_ready=false` remains build provenance.
 
 ## Gate closure
 
@@ -36,14 +31,9 @@ record is the release-channel decision and does not rewrite the sealed ISO.
   device `6.6.7`, agent `6.6.7-2`, router `6.6.7`.
 - **Gate 5** — STUN residual warning documented and waived as non-blocking in
   `stun-disposition.md`; fixed `fwstun.py` is present in final13.
-- **Gate 6** — production release switch executed by release-owner decision
-  recorded here and by tag `6.6.7-production`.
+- **Gate 6** — the release owner approved final13 for production.
+  Both `v6.6.7` and `6.6.7-production` are to point to the final publication
+  documentation commit. No rebuild is authorized for this milestone.
 
-## Production state
-
-- Automatic device upgrade dispatch remains disabled by code-level freeze.
-- The APT production release currently serves `flexiwan-agent 6.6.7-2` and
-  `flexiwan-router 6.6.7`; its next metadata validity renewal is a separate
-  routine signing task before the current `Valid-Until` window expires.
-- No device data migration or production database change was performed in
-  this release switch.
+Automatic device upgrades remain disabled pending rollout policy. No device
+data migration or production database change was performed in this switch.
