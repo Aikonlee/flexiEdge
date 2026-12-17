@@ -51,5 +51,8 @@ as non-blocking.
 - Release `release-6.6.7-6-20261217T064706Z`
 - Date `2026-12-17T06:47:10Z`, Valid-Until `2026-12-24T06:47:10Z`
 - `flexiwan-agent 6.6.7-2`, `flexiwan-router 6.6.7`, VPP `26.02-rc0`
+- Automatic renewal: signing VM `apt-metadata-renew.timer` runs daily at
+  `03:30 UTC` and republishes with 168-hour validity when <= 3 days remain
+  (current check: `remaining_seconds=601837`, no immediate publish).
 - [Automatic device upgrades](metadata-and-upgrade-freeze.md) remain disabled
   (`AUTOMATIC_DEVICE_UPGRADE_ENABLED=false`) pending milestone rollout policy.
