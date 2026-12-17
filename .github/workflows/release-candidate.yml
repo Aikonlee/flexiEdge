@@ -161,6 +161,21 @@ jobs:
           test -f "$EDGEUI_SOURCE/client/index.html" || { echo "Invalid EDGEUI_SOURCE: $EDGEUI_SOURCE" >&2; exit 1; }
           sudo -n env EDGEUI_SOURCE="$EDGEUI_SOURCE" debian13/scripts/build-all.sh --version "$VERSION"
 
+      - name: Normalize manifest and ISO ownership
+        if: ${{ steps.meta.outputs.build_iso == 'true' }}
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          for path in \
+            debian13/.work/final13-manifest.json \
+            debian13/.work/manifest.json \
+            "debian13/dist/flexiEdge.trixie.${VERSION}.iso" \
+            "debian13/dist/flexiEdge.trixie.${VERSION}.iso.sha256"; do
+            sudo -n chown "$(id -u):$(id -g)" "$path" 2>/dev/null || true
+          done
+
       - name: Refuse unsupported package-only build
         if: ${{ steps.meta.outputs.build_iso != 'true' }}
         shell: bash
@@ -178,13 +193,14 @@ jobs:
           rootfs="debian13/.work/target-rootfs"
           test -d "$rootfs" || { echo "Missing Phase 02 rootfs: $rootfs" >&2; exit 1; }
           mkdir -p artifact
-          digest=$(python3 debian13/scripts/build-agent-deb.py "$rootfs" --print-source-digest)
-          python3 debian13/scripts/build-agent-deb.py "$rootfs" \
+          digest=$(sudo -n python3 debian13/scripts/build-agent-deb.py "$rootfs" --print-source-digest)
+          sudo -n python3 debian13/scripts/build-agent-deb.py "$rootfs" \
             --expected-source-sha256 "$digest" \
             --version "$VERSION" \
             --output-dir artifact/packages
           if compgen -G "debian13/cache/packages/*.deb" >/dev/null; then
-            cp debian13/cache/packages/*.deb artifact/packages/
+            sudo -n cp debian13/cache/packages/*.deb artifact/packages/
+            sudo -n chown -R "$(id -u):$(id -g)" artifact/packages
           else
             echo "ERROR: debian13/cache/packages has no VPP dependency packages" >&2
             exit 1
