@@ -28,6 +28,7 @@ kea-common
 ppp
 pppoe
 iptables
+nftables
 iputils-ping
 fping
 libcap2-bin
